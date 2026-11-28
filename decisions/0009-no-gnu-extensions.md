@@ -1,6 +1,6 @@
 # 0009. No GNU extensions
 
-- **Status:** Accepted
+- **Status:** Accepted, 28 November 2026
 - **Recorded:** 28 November 2026
 
 ## Decision

@@ -1,6 +1,6 @@
 # 0002. AI assistance is disclosed, and AI-written code stays out of OpenBSD base
 
-- **Status:** Proposed
+- **Status:** Accepted, 28 November 2026
 - **Recorded:** 28 November 2026
 
 ## Decision

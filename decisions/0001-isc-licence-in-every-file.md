@@ -1,6 +1,6 @@
 # 0001. ISC licence, with a header in every source file
 
-- **Status:** Proposed
+- **Status:** Accepted, 28 November 2026
 - **Recorded:** 28 November 2026
 
 ## Decision
@@ -22,8 +22,9 @@ that. A header in every file keeps the terms with the code when files
 are copied out of the repository, and a script is the only way that
 stays true.
 
-## Open
+Existing repositories adopt this in their next ordinary change, not in
+a sweep of their own.
+
+## Still open
 
 - Whether to include a contact address in the copyright line.
-- Existing repositories adopt this in their next ordinary change, not in
-  a sweep of their own.

@@ -1,6 +1,6 @@
 # 0007. A regress suite run by `make test`, on Linux and OpenBSD
 
-- **Status:** Proposed
+- **Status:** Accepted, 28 November 2026
 - **Recorded:** 28 November 2026
 
 ## Decision
@@ -20,9 +20,7 @@ pledge and unveil are real, so the tests must pass there too before a
 release. deadman's tests found real problems this way, and its fuzzer
 found an overflow that the tests had not.
 
-## Open
+## Still open
 
-- Whether `regress` should be the primary name instead, with `test`
-  as the alias.
 - CI on GitHub Actions for Linux, and possibly an OpenBSD VM, for the
   repositories that have code.

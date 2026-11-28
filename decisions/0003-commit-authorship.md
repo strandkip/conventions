@@ -1,6 +1,6 @@
 # 0003. Agent sessions author their own commits
 
-- **Status:** Proposed
+- **Status:** Accepted, 28 November 2026
 - **Recorded:** 28 November 2026
 
 ## Decision
@@ -20,8 +20,8 @@ trailers. It is also what cloud sessions do by default. Rewriting
 deadman's history would break its tags and its submitted port for no
 gain.
 
-## Open
+## Alternative considered
 
-- The alternative is the maintainer as author everywhere, with trailers.
+- The alternative was the maintainer as author everywhere, with trailers.
   It reads as stronger ownership, at the cost of hiding authorship one
   level down.
