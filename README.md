@@ -1,0 +1,20 @@
+# strandkip/conventions
+
+How work is done in the Strandkip repositories, and why.
+
+- [CONVENTIONS.md](CONVENTIONS.md): the rules, for people and for coding
+  agents alike.
+- [decisions/](decisions/README.md): the reasons, one record each.
+- [tools/check-licence](tools/check-licence): checks that a repository
+  has an ISC `LICENSE` and a licence header in every source file it owns.
+
+Each repository's `AGENTS.md` points here and covers what is specific to
+it. The organisation's GitHub profile page and default `SECURITY.md` are
+in strandkip/.github, which coding agents in cloud sessions cannot
+reach, so the living rules are kept here instead.
+
+## Licence
+
+ISC; see [LICENSE](LICENSE). Written mostly with an AI model; it is not
+settled whether copyright applies to such work, and where it does, these
+are the terms.
