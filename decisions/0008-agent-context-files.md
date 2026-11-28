@@ -1,6 +1,6 @@
 # 0008. `AGENTS.md` holds the context, `CLAUDE.md` points at it
 
-- **Status:** Proposed
+- **Status:** Accepted, 28 November 2026
 - **Recorded:** 28 November 2026
 
 ## Decision

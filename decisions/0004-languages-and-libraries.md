@@ -1,6 +1,6 @@
 # 0004. C to style(9) with base libraries; scripts in POSIX sh and awk
 
-- **Status:** Accepted for scripts; proposed for C
+- **Status:** Accepted, 28 November 2026
 - **Recorded:** 28 November 2026
 
 ## Decision

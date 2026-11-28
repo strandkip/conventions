@@ -12,12 +12,12 @@ was recorded, the decision, and the reason.
 
 | Record | Decision | Status |
 | --- | --- | --- |
-| [0001](0001-isc-licence-in-every-file.md) | ISC licence, with a header in every source file, checked by a script | Proposed |
-| [0002](0002-ai-assistance-is-disclosed-and-stays-out-of-base.md) | AI assistance is disclosed, and AI-written code stays out of OpenBSD base | Proposed |
-| [0003](0003-commit-authorship.md) | Agent sessions author their own commits | Proposed |
-| [0004](0004-languages-and-libraries.md) | C to style(9) with base libraries; scripts in POSIX sh and awk | Accepted for scripts |
-| [0005](0005-bounded-declared-retention.md) | Data a tool keeps has bounded, declared retention | Proposed |
-| [0006](0006-optional-features-off-by-default.md) | Optional features are off by default | Proposed |
-| [0007](0007-tests.md) | A regress suite run by `make test`, on Linux and OpenBSD | Proposed |
-| [0008](0008-agent-context-files.md) | `AGENTS.md` holds the context, `CLAUDE.md` points at it | Proposed |
+| [0001](0001-isc-licence-in-every-file.md) | ISC licence, with a header in every source file, checked by a script | Accepted |
+| [0002](0002-ai-assistance-is-disclosed-and-stays-out-of-base.md) | AI assistance is disclosed, and AI-written code stays out of OpenBSD base | Accepted |
+| [0003](0003-commit-authorship.md) | Agent sessions author their own commits | Accepted |
+| [0004](0004-languages-and-libraries.md) | C to style(9) with base libraries; scripts in POSIX sh and awk | Accepted |
+| [0005](0005-bounded-declared-retention.md) | Data a tool keeps has bounded, declared retention | Accepted |
+| [0006](0006-optional-features-off-by-default.md) | Optional features are off by default | Accepted |
+| [0007](0007-tests.md) | A regress suite run by `make test`, on Linux and OpenBSD | Accepted |
+| [0008](0008-agent-context-files.md) | `AGENTS.md` holds the context, `CLAUDE.md` points at it | Accepted |
 | [0009](0009-no-gnu-extensions.md) | No GNU extensions, in utilities, make or awk | Accepted |

@@ -1,6 +1,6 @@
 # 0006. Optional features are off by default
 
-- **Status:** Proposed
+- **Status:** Accepted, 28 November 2026
 - **Recorded:** 28 November 2026
 
 ## Decision

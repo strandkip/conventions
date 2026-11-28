@@ -1,6 +1,6 @@
 # 0005. Data a tool keeps has bounded, declared retention
 
-- **Status:** Proposed
+- **Status:** Accepted, 28 November 2026
 - **Recorded:** 28 November 2026
 
 ## Decision
