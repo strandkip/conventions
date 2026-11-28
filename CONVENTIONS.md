@@ -14,6 +14,10 @@ it says otherwise; private material lives in strandkip/private.
   merges, tags, releases and signs. Agent sessions cannot push tags
   anyway, so do not try.
 - Work arrives as pull requests, one logical change each.
+- Agents assign each pull request they open to the maintainer. GitHub
+  will not request a review from the account that opened it, which is
+  the maintainer's own, so the assignment is the request. Do not mention
+  the refusal: it is expected.
 - Propose design changes, and agree them, before building them. Record
   the outcome as a decision record, in the repository it affects or here
   if it affects more than one.
