@@ -25,6 +25,5 @@ stays true.
 Existing repositories adopt this in their next ordinary change, not in
 a sweep of their own.
 
-## Still open
-
-- Whether to include a contact address in the copyright line.
+The copyright line has no contact address: the maintainer knows of no
+reason it would need one, and the repository says where to reach him.
