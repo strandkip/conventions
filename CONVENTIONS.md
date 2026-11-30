@@ -30,12 +30,12 @@ it says otherwise; private material lives in strandkip/private.
 - Strandkip's own code is under the ISC licence, in OpenBSD's wording,
   with the copyright line `Copyright (c) YEAR Joe Abley`
   ([0001](decisions/0001-isc-licence-in-every-file.md)).
-- Every repository has a `LICENSE` file, and every source file it owns
-  carries the licence header. `tools/check-licence` in this repository
-  checks both.
+- Every repository has a `LICENCE` file, spelt the British way, and
+  every source file it owns carries the licence header.
+  `tools/check-licence` in this repository checks both.
 - Code taken from elsewhere keeps its own licence and headers, untouched.
   A fork changes upstream's files as little as it can.
-- Every `LICENSE` ends with the paragraph in
+- Every `LICENCE` ends with the paragraph in
   [0010](decisions/0010-no-claim-where-no-copyright.md): where any part
   is not protected by copyright, the author claims no rights in it.
 - Each README's licence section says that the code was written mostly

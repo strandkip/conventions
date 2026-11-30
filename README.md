@@ -6,7 +6,7 @@ How work is done in the Strandkip repositories, and why.
   agents alike.
 - [decisions/](decisions/README.md): the reasons, one record each.
 - [tools/check-licence](tools/check-licence): checks that a repository
-  has an ISC `LICENSE`, ending with the paragraph for parts without
+  has an ISC `LICENCE`, ending with the paragraph for parts without
   copyright, and a licence header in every source file it owns.
 
 Each repository's `AGENTS.md` points here and covers what is specific to
@@ -16,6 +16,6 @@ reach, so the living rules are kept here instead.
 
 ## Licence
 
-ISC; see [LICENSE](LICENSE). Written mostly with an AI model; it is not
+ISC; see [LICENCE](LICENCE). Written mostly with an AI model; it is not
 settled whether copyright applies to such work. Where it does, these are
 the terms, and where it does not, nothing restricts its use.
