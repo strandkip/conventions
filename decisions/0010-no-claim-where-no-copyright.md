@@ -17,8 +17,8 @@ it and anyone may use it without restriction:
 The ISC text above it stays exactly as OpenBSD has it. Each README's
 licence section says the same in a sentence, next to the AI disclosure
 that [0002](0002-ai-assistance-is-disclosed-and-stays-out-of-base.md)
-requires. The headers in source files are unchanged.
-`tools/check-licence` checks that the paragraph is there.
+requires. Every source file's licence header ends with the same
+paragraph, after the disclaimer. `tools/check-licence` checks both.
 
 ## Reason
 
@@ -35,11 +35,11 @@ public domain, because nobody can dedicate what they do not own. It
 keeps the warranty disclaimer, so that the public parts are not offered
 with more promises than the rest.
 
-The headers stay as they are: the paragraph changes nothing about the
-terms of the parts it does not cover, and a file copied out of the
-repository without it is no worse off, since a part with no copyright
-is free whatever its header says. The `LICENCE` is what packagers and
-reviewers read.
+The headers carry it too. Legally that adds nothing, since a part with
+no copyright is free whatever its header says, but a reviewer reading
+one file should not find terms that look different from `LICENCE`.
+This was settled on 30 November 2026, after the first version of this
+record left the headers alone, and before deadman 1.2 was tagged.
 
 This does not answer the other risk raised on the list: that a model
 reproduces someone else's copyrighted code. That one is met by writing

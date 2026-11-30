@@ -35,7 +35,7 @@ it says otherwise; private material lives in strandkip/private.
   `tools/check-licence` in this repository checks both.
 - Code taken from elsewhere keeps its own licence and headers, untouched.
   A fork changes upstream's files as little as it can.
-- Every `LICENCE` ends with the paragraph in
+- Every `LICENCE`, and every licence header, ends with the paragraph in
   [0010](decisions/0010-no-claim-where-no-copyright.md): where any part
   is not protected by copyright, the author claims no rights in it.
 - Each README's licence section says that the code was written mostly
