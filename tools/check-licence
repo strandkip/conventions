@@ -14,8 +14,9 @@
 # ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 # OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 #
-# check-licence: check that a git repository has an ISC LICENSE file and
-# that every source file it tracks carries the ISC permission notice.
+# check-licence: check that a git repository has an ISC LICENCE file,
+# ending with the paragraph for parts in which no copyright subsists,
+# and that every source file it tracks carries the ISC permission notice.
 #
 # usage: check-licence [directory]
 #
@@ -28,6 +29,7 @@
 set -u
 
 notice='Permission to use, copy, modify, and(/or)? distribute this software'
+noclaim='not protected by copyright, the'
 
 dir=${1:-.}
 cd "$dir" 2>/dev/null || { echo "check-licence: no such directory: $dir" >&2; exit 2; }
@@ -37,11 +39,14 @@ cd "$top" || exit 2
 
 status=0
 
-if [ ! -f LICENSE ]; then
-	echo "LICENSE: missing"
+if [ ! -f LICENCE ]; then
+	echo "LICENCE: missing"
 	status=1
-elif ! grep -Eq "$notice" LICENSE; then
-	echo "LICENSE: not the ISC licence"
+elif ! grep -Eq "$notice" LICENCE; then
+	echo "LICENCE: not the ISC licence"
+	status=1
+elif ! grep -q "$noclaim" LICENCE; then
+	echo "LICENCE: no paragraph for parts without copyright"
 	status=1
 fi
 

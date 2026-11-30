@@ -21,3 +21,4 @@ was recorded, the decision, and the reason.
 | [0007](0007-tests.md) | A regress suite run by `make test`, on Linux and OpenBSD | Accepted |
 | [0008](0008-agent-context-files.md) | `AGENTS.md` holds the context, `CLAUDE.md` points at it | Accepted |
 | [0009](0009-no-gnu-extensions.md) | No GNU extensions, in utilities, make or awk | Accepted |
+| [0010](0010-no-claim-where-no-copyright.md) | Every `LICENCE` disclaims any claim where no copyright subsists | Proposed |

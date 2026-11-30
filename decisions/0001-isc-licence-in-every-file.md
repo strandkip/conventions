@@ -7,7 +7,7 @@
 
 Strandkip's own code is under the ISC licence, in the wording OpenBSD
 uses (`/usr/share/misc/license.template`), with the copyright line
-`Copyright (c) YEAR Joe Abley`. Every repository has a `LICENSE` file,
+`Copyright (c) YEAR Joe Abley`. Every repository has a `LICENCE` file,
 and every source file it owns carries the header. A script checks both.
 Code from elsewhere keeps its own licence and headers.
 
