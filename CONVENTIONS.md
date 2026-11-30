@@ -35,9 +35,13 @@ it says otherwise; private material lives in strandkip/private.
   checks both.
 - Code taken from elsewhere keeps its own licence and headers, untouched.
   A fork changes upstream's files as little as it can.
+- Every `LICENSE` ends with the paragraph in
+  [0010](decisions/0010-no-claim-where-no-copyright.md): where any part
+  is not protected by copyright, the author claims no rights in it.
 - Each README's licence section says that the code was written mostly
   with an AI model, and that it is not settled whether copyright applies
-  to such code; where it does, these are the terms.
+  to such code; where it does, these are the terms, and where it does
+  not, nothing restricts its use.
 
 ## AI assistance
 
