@@ -48,7 +48,7 @@ model=lumo-max
 out=
 max=200000
 maxtokens=8000
-url=https://lumo.proton.me/api/ai/v1
+url=https://lumo-api.proton.me/v1
 
 usage() {
   echo "usage: review [-b base] [-c conventions] [-h head] [-m model]" >&2

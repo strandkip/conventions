@@ -147,7 +147,7 @@ check "the review is headed with the model" grep -q '^## Review by lumo-max$' "$
 check "the review holds the model's answer" grep -q REVIEW-MARKER "$tmp/out"
 check "the review counts the tokens" grep -q '1234 tokens in, 56 out' "$tmp/out"
 check "the API is asked at the Lumo URL" \
-  grep -qx 'https://lumo.proton.me/api/ai/v1/chat/completions' "$tmp/args"
+  grep -qx 'https://lumo-api.proton.me/v1/chat/completions' "$tmp/args"
 check "the key goes to curl on its standard input" \
   grep -q 'Bearer sekrit-key' "$tmp/config"
 check "the key is not on curl's command line" \

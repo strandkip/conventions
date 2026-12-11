@@ -36,7 +36,7 @@ on:
       base-url:
         description: The OpenAI-compatible API's base URL
         type: string
-        default: https://lumo.proton.me/api/ai/v1
+        default: https://lumo-api.proton.me/v1
       model:
         description: The model to ask
         type: string
