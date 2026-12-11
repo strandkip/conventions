@@ -1,0 +1,296 @@
+#!/bin/sh
+#
+# Copyright (c) 2026 Joe Abley
+#
+# Permission to use, copy, modify, and distribute this software for any
+# purpose with or without fee is hereby granted, provided that the above
+# copyright notice and this permission notice appear in all copies.
+#
+# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+# WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+# MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+# ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+# WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+# ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+# OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+#
+# Where any part of this software is not protected by copyright, the
+# author claims no rights in it, and anyone may use, copy, modify and
+# distribute it for any purpose without restriction. The disclaimer
+# above applies to it too.
+#
+# review: ask a language model, through an OpenAI-compatible chat
+# completions API, to review the changes from one commit to another
+# against the Strandkip conventions and the repository's AGENTS.md, and
+# write its findings as Markdown for a pull request comment.
+#
+# usage: review [-b base] [-c conventions] [-h head] [-m model]
+#               [-o output] [-s max-bytes] [-t max-tokens] [-u base-url]
+#
+# Run it at the top of the repository under review. The model is sent
+# the brief in review/brief.md as its instructions, then, as far as
+# max-bytes allows: CONVENTIONS.md and the decisions index, AGENTS.md at
+# head, the pull request's title and body from PR_TITLE and PR_BODY, the
+# diff, and the whole of each changed file. max-bytes and max-tokens
+# bound what one review can cost.
+#
+# The API key is read from REVIEW_API_KEY and handed to curl on its
+# standard input, never on a command line. Exits 0 when the review is
+# written (or there is nothing to review, when nothing is written), 1
+# when the API fails, 2 on usage errors.
+
+set -u
+
+base=origin/main
+head=HEAD
+conv=$(dirname "$0")/..
+model=lumo-max
+out=
+max=200000
+maxtokens=8000
+url=https://lumo.proton.me/api/ai/v1
+
+usage() {
+  echo "usage: review [-b base] [-c conventions] [-h head] [-m model]" >&2
+  echo "              [-o output] [-s max-bytes] [-t max-tokens] [-u base-url]" >&2
+  exit 2
+}
+
+die() {
+  echo "review: $1" >&2
+  exit "${2:-2}"
+}
+
+while getopts b:c:h:m:o:s:t:u: opt
+do
+  case $opt in
+    b)
+      base=$OPTARG
+      ;;
+
+    c)
+      conv=$OPTARG
+      ;;
+
+    h)
+      head=$OPTARG
+      ;;
+
+    m)
+      model=$OPTARG
+      ;;
+
+    o)
+      out=$OPTARG
+      ;;
+
+    s)
+      max=$OPTARG
+      ;;
+
+    t)
+      maxtokens=$OPTARG
+      ;;
+
+    u)
+      url=$OPTARG
+      ;;
+
+    *)
+      usage
+      ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ $# -eq 0 ] || usage
+
+case $max in
+  '' | *[!0-9]*)
+    die "max-bytes must be a number: $max"
+    ;;
+esac
+case $maxtokens in
+  '' | *[!0-9]*)
+    die "max-tokens must be a number: $maxtokens"
+    ;;
+esac
+case $url in
+  https://*)
+    ;;
+
+  *)
+    die "the API must be reached over https: $url"
+    ;;
+esac
+
+key=${REVIEW_API_KEY:-}
+[ -n "$key" ] || die "REVIEW_API_KEY is not set"
+# The key goes into a curl config line between double quotes.
+nl='
+'
+case $key in
+  *'"'* | *\\* | *"$nl"*)
+    die "REVIEW_API_KEY has a character it cannot have"
+    ;;
+esac
+
+for f in CONVENTIONS.md decisions/README.md review/brief.md
+do
+  [ -f "$conv/$f" ] || die "not found: $conv/$f"
+done
+git rev-parse --verify -q "$base^{commit}" >/dev/null ||
+  die "no such commit: $base"
+git rev-parse --verify -q "$head^{commit}" >/dev/null ||
+  die "no such commit: $head"
+
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 2' HUP INT TERM
+
+size() {
+  wc -c <"$1" | tr -d ' '
+}
+
+# clip FILE BYTES: the first BYTES bytes of FILE. POSIX head has no -c;
+# dd reads a regular file's whole block at once.
+clip() {
+  if [ "$2" -gt 0 ]; then
+    dd if="$1" bs="$2" count=1 2>/dev/null
+  fi
+}
+
+section() {
+  printf '\n===== %s =====\n\n' "$1"
+}
+
+git diff --no-color --no-ext-diff --no-renames --unified=10 \
+  "$base...$head" -- >"$tmp/diff" || exit 2
+if [ ! -s "$tmp/diff" ]; then
+  echo "review: nothing changed between $base and $head" >&2
+  exit 0
+fi
+
+# What every review needs, whatever the budget.
+{
+  section "CONVENTIONS.md, from strandkip/conventions"
+  cat "$conv/CONVENTIONS.md"
+  section "decisions/README.md, from strandkip/conventions"
+  cat "$conv/decisions/README.md"
+  if git cat-file -e "$head:AGENTS.md" 2>/dev/null; then
+    section "AGENTS.md, from the repository under review"
+    git show "$head:AGENTS.md"
+  fi
+  if [ -n "${PR_TITLE:-}${PR_BODY:-}" ]; then
+    section "The pull request's title and description, by its author"
+    printf '%s\n\n%s\n' "${PR_TITLE:-}" "${PR_BODY:-}"
+  fi
+} >"$tmp/context"
+
+left=$((max - $(size "$tmp/context")))
+[ "$left" -gt 1000 ] ||
+  die "max-bytes $max leaves no room for the diff"
+
+notes=
+dsize=$(size "$tmp/diff")
+{
+  section "The diff, $base...$head"
+  if [ "$dsize" -le "$left" ]; then
+    cat "$tmp/diff"
+  else
+    clip "$tmp/diff" "$left"
+    printf '\n[The diff was cut here: it is %s bytes, and the budget had room for %s.]\n' \
+      "$dsize" "$left"
+  fi
+} >>"$tmp/context"
+if [ "$dsize" -gt "$left" ]; then
+  notes="The diff was longer than the budget, so the end of it was cut, and no whole files were sent."
+  left=0
+else
+  left=$((left - dsize))
+fi
+
+# Then whole changed files, at head, smallest first, while they fit.
+tab=$(printf '\t')
+skipped=0
+git -c core.quotePath=false diff --numstat --no-renames --diff-filter=d \
+  "$base...$head" -- >"$tmp/numstat" || exit 2
+while IFS="$tab" read -r added _ path
+do
+  [ "$added" = - ] && continue
+  git cat-file -e "$head:$path" 2>/dev/null || continue
+  git show "$head:$path" >"$tmp/file" || continue
+  printf '%s\t%s\n' "$(size "$tmp/file")" "$path"
+done <"$tmp/numstat" | sort -n >"$tmp/files"
+while IFS="$tab" read -r fsize path
+do
+  if [ "$left" -gt 0 ] && [ "$fsize" -lt "$left" ]; then
+    {
+      section "The whole of $path, at $head"
+      git show "$head:$path"
+    } >>"$tmp/context"
+    left=$((left - fsize - ${#path} - 40))
+  else
+    skipped=$((skipped + 1))
+  fi
+done <"$tmp/files"
+if [ "$skipped" -gt 0 ] && [ -z "$notes" ]; then
+  notes="$skipped changed file(s) did not fit in the budget and were seen only through the diff."
+fi
+
+jq -n --arg model "$model" --argjson max "$maxtokens" \
+  --rawfile brief "$conv/review/brief.md" --rawfile context "$tmp/context" \
+  '{model: $model, max_tokens: $max, messages: [
+    {role: "system", content: $brief},
+    {role: "user", content: $context}]}' >"$tmp/request" || exit 2
+
+printf 'header = "Authorization: Bearer %s"\n' "$key" |
+  curl -sS --config - --max-time 600 \
+    -H 'Content-Type: application/json' \
+    --data-binary @"$tmp/request" \
+    -o "$tmp/response" -w '%{http_code}' \
+    "${url%/}/chat/completions" >"$tmp/status" ||
+  die "could not reach $url" 1
+
+status=$(cat "$tmp/status")
+case $status in
+  2??)
+    ;;
+
+  *)
+    msg=$(jq -r '.error.message // .error // empty' "$tmp/response" 2>/dev/null)
+    die "the API answered $status${msg:+: $msg}" 1
+    ;;
+esac
+
+jq -r '.choices[0].message.content // "" | select(test("\\S"))' "$tmp/response" \
+  >"$tmp/review" 2>/dev/null
+[ -s "$tmp/review" ] || die "the API's answer held no review" 1
+
+finish=$(jq -r '.choices[0].finish_reason // empty' "$tmp/response")
+if [ "$finish" = length ]; then
+  notes="${notes:+$notes }The review reached its length limit and may be cut short."
+fi
+tin=$(jq -r '.usage.prompt_tokens // "?"' "$tmp/response")
+tout=$(jq -r '.usage.completion_tokens // "?"' "$tmp/response")
+b=$(git rev-parse --short "$base^{commit}")
+h=$(git rev-parse --short "$head^{commit}")
+
+{
+  printf '## Review by %s\n\n' "$model"
+  cat "$tmp/review"
+  printf '\n\n---\n\n'
+  printf '_An automated review of %s...%s by %s, through the review workflow in [strandkip/conventions](https://github.com/strandkip/conventions). ' \
+    "$b" "$h" "$model"
+  printf 'It is advice, not a verdict: each finding is checked against the code before anything changes. '
+  printf '%s tokens in, %s out.' "$tin" "$tout"
+  if [ -n "$notes" ]; then
+    printf ' %s' "$notes"
+  fi
+  printf '_\n'
+} >"$tmp/out"
+
+if [ -n "$out" ]; then
+  cp "$tmp/out" "$out" || exit 2
+else
+  cat "$tmp/out"
+fi
