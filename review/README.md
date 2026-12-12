@@ -72,10 +72,11 @@ about 12 cents, and a small change costs a few cents.
 The answer is streamed, since Lumo's gateway gives up on a connection
 that has been silent for three minutes, and a long review takes longer
 than that to write. A failure that may pass (no connection, 408, 429,
-any 5xx, or a stream that breaks off) is tried twice more, after a
-minute and then three; `-w` changes the first wait. If all three fail,
-the review is not written, and the error names the model and URL. To
-ask again for a pull request, add the label `review`.
+any 5xx, or a stream that breaks off or stops with no end) is tried
+twice more, after a minute and then three; `-w` changes the first
+wait. If all three fail, the review is not written, and the error
+names the model and URL. To ask again for a pull request, add the
+label `review`.
 
 ## Trying it by hand
 

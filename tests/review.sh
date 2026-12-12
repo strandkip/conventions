@@ -60,7 +60,8 @@ check() {
 
 # The stand-in for curl. It saves its arguments one to a line, the
 # config from its standard input and the request body, writes the
-# answer in $STUB_ANSWER to the -o file, and prints a status: the Nth
+# answer in $STUB_ANSWER (or $STUB_ANSWER.N on its Nth call, where
+# there is one) to the -o file, and prints a status: the Nth
 # word of $STUB_STATUS on its Nth call, or the last.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/curl" <<'STUB'
@@ -86,15 +87,21 @@ do
   esac
   shift
 done
-cp "$STUB_ANSWER" "$out"
 calls=$(($(cat "$STUB_DIR/calls" 2>/dev/null || echo 0) + 1))
 echo "$calls" >"$STUB_DIR/calls"
+if [ -f "$STUB_ANSWER.$calls" ]; then
+  cp "$STUB_ANSWER.$calls" "$out"
+else
+  cp "$STUB_ANSWER" "$out"
+fi
 set -- ${STUB_STATUS:-200}
 while [ $# -gt 1 ] && [ "$calls" -gt 1 ]
 do
   shift
   calls=$((calls - 1))
 done
+# "fail" stands for a connection that could not be made.
+[ "$1" = fail ] && exit 7
 printf '%s' "$1"
 STUB
 chmod +x "$tmp/bin/curl"
@@ -313,6 +320,34 @@ printf 'data: {"choices": [{"delta": {"content": "half"}}]}\n\ndata: {"error": {
 run
 check "a stream that breaks off is tried again, and again fails" status_is 1
 check "a broken stream is explained" grep -q 'broke off: overloaded' "$tmp/stderr"
+
+printf 'data: {"choices": [{"delta": {"content": "HALF-MARKER"}}]}\n\n' >"$tmp/answer"
+run
+check "a stream that stops short, with no end, is not taken" status_is 1
+check "a stream that stops short is asked three times" \
+  test "$(cat "$tmp/calls")" -eq 3
+check "a stream that stops short is explained" \
+  grep -q 'broke off before its end' "$tmp/stderr"
+check "half a review is not written" test ! -s "$tmp/out"
+
+answer GOOD-MARKER
+mv "$tmp/answer" "$tmp/answer.2"
+printf 'data: {"choices": [{"delta": {"content": "HALF-MARKER"}}]}\n\n' >"$tmp/answer"
+run
+rm -f "$tmp/answer.2"
+check "a broken stream, then a good one, is a review" status_is 0
+check "the review is the second try's" grep -q GOOD-MARKER "$tmp/out"
+lacks() {
+  ! grep -q "$1" "$2"
+}
+check "nothing of the broken try is kept" lacks HALF-MARKER "$tmp/out"
+check "the tokens are the second try's" grep -q '1234 tokens in, 56 out' "$tmp/out"
+
+http=fail
+run
+check "an API that cannot be reached is named" \
+  grep -q 'could not reach lumo-max at ' "$tmp/stderr"
+http=200
 
 run -w soon
 check "a wait that is not a number is refused" status_is 2
