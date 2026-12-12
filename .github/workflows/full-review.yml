@@ -71,7 +71,8 @@ permissions: {}
 jobs:
   review:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Three tries of up to ten minutes each, and four between them.
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:

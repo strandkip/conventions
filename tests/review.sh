@@ -60,7 +60,8 @@ check() {
 
 # The stand-in for curl. It saves its arguments one to a line, the
 # config from its standard input and the request body, writes the
-# answer in $STUB_ANSWER to the -o file, and prints $STUB_STATUS.
+# answer in $STUB_ANSWER to the -o file, and prints a status: the Nth
+# word of $STUB_STATUS on its Nth call, or the last.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/curl" <<'STUB'
 #!/bin/sh
@@ -86,17 +87,44 @@ do
   shift
 done
 cp "$STUB_ANSWER" "$out"
-printf '%s' "${STUB_STATUS:-200}"
+calls=$(($(cat "$STUB_DIR/calls" 2>/dev/null || echo 0) + 1))
+echo "$calls" >"$STUB_DIR/calls"
+set -- ${STUB_STATUS:-200}
+while [ $# -gt 1 ] && [ "$calls" -gt 1 ]
+do
+  shift
+  calls=$((calls - 1))
+done
+printf '%s' "$1"
 STUB
 chmod +x "$tmp/bin/curl"
 PATH=$tmp/bin:$PATH
 STUB_DIR=$tmp
 export PATH STUB_DIR
 
+# answer TEXT [FINISH]: a streamed answer, in two pieces, with the
+# usage in a chunk of its own, as OpenAI's API sends it.
 answer() {
-  jq -n --arg c "$1" --arg f "${2:-stop}" \
+  {
+    jq -cn --arg c "${1%"${1#?????}"}" \
+      '{choices: [{delta: {role: "assistant", content: $c}}]}' |
+      sed 's/^/data: /'
+    echo
+    jq -cn --arg c "${1#?????}" --arg f "${2:-stop}" \
+      '{choices: [{delta: {content: $c}, finish_reason: $f}]}' |
+      sed 's/^/data: /'
+    echo
+    echo 'data: {"choices": [], "usage": {"prompt_tokens": 1234, "completion_tokens": 56}}'
+    echo
+    echo 'data: [DONE]'
+  } >"$tmp/answer"
+}
+
+# whole TEXT: the same answer, not streamed.
+whole() {
+  jq -n --arg c "$1" \
     '{choices: [{message: {role: "assistant", content: $c},
-      finish_reason: $f}], usage: {prompt_tokens: 1234, completion_tokens: 56}}' \
+      finish_reason: "stop"}], usage: {prompt_tokens: 99, completion_tokens: 9}}' \
     >"$tmp/answer"
 }
 STUB_ANSWER=$tmp/answer
@@ -126,13 +154,13 @@ body=
 http=200
 # A whole-tree run, with -a first, is given no base.
 run() {
-  rm -f "$tmp/args" "$tmp/config" "$tmp/request" "$tmp/out"
+  rm -f "$tmp/args" "$tmp/config" "$tmp/request" "$tmp/out" "$tmp/calls"
   b="-b $base"
   [ "${1:-}" = -a ] && b=
   # Split on purpose: one option and its value, or nothing.
   # shellcheck disable=SC2086
   REVIEW_API_KEY=$key PR_TITLE=$title PR_BODY=$body STUB_STATUS=$http \
-    ${SH:-sh} "$review" $b -c "$top" -o "$tmp/out" "$@" \
+    ${SH:-sh} "$review" $b -c "$top" -o "$tmp/out" -w 0 "$@" \
     >"$tmp/stdout" 2>"$tmp/stderr"
   echo $? >"$tmp/status"
 }
@@ -177,6 +205,12 @@ check "a binary file is not sent whole" \
   jq -e '.messages[1].content | contains("The whole of blob") | not' "$tmp/request"
 check "max_tokens is 8000 by default" \
   jq -e '.max_tokens == 8000' "$tmp/request"
+check "the answer is asked for as a stream, with the usage" \
+  jq -e '.stream == true and .stream_options.include_usage == true' "$tmp/request"
+# shellcheck disable=SC2016
+check "a streamed answer is put back together" \
+  grep -q '^1\. \*\*bug\*\* at `script:3`: REVIEW-MARKER$' "$tmp/out"
+check "the API is asked once" test "$(cat "$tmp/calls")" -eq 1
 
 run -m other-model -u https://api.example.org/v1/ -t 100
 check "-m names the model" jq -e '.model == "other-model"' "$tmp/request"
@@ -237,12 +271,45 @@ http=401
 run
 http=200
 check "an API error exits 1" status_is 1
-check "an API error is explained" grep -q 'answered 401: invalid key' "$tmp/stderr"
+check "an API error is explained, naming the API" \
+  grep -q 'lumo-max at https://lumo-api.proton.me/v1/chat/completions answered 401: invalid key' "$tmp/stderr"
 check "an API error writes no review" test ! -f "$tmp/out"
 
 echo '{"choices": [{"message": {"content": ""}}]}' >"$tmp/answer"
 run
 check "an empty answer exits 1" status_is 1
+check "an empty answer is not asked again" test "$(cat "$tmp/calls")" -eq 1
+
+whole WHOLE-MARKER
+run
+check "an answer that is not streamed is taken too" \
+  grep -q WHOLE-MARKER "$tmp/out"
+check "its tokens are counted" grep -q '99 tokens in, 9 out' "$tmp/out"
+
+answer RETRY-MARKER
+http='504 503 200'
+run
+check "a gateway's 5xx is tried again" status_is 0
+check "the third time is a charm" test "$(cat "$tmp/calls")" -eq 3
+check "the review from the try that worked is kept" grep -q RETRY-MARKER "$tmp/out"
+check "each retry is said" test "$(grep -c 'trying again' "$tmp/stderr")" -eq 2
+http='429 504 502 200'
+run
+check "three failures in a row are the end" status_is 1
+check "nothing is asked a fourth time" test "$(cat "$tmp/calls")" -eq 3
+check "the last failure is explained" grep -q 'answered 502' "$tmp/stderr"
+http='400 200'
+run
+check "a 400 is not tried again" status_is 1
+check "a 400 is asked once" test "$(cat "$tmp/calls")" -eq 1
+http=200
+printf 'data: {"choices": [{"delta": {"content": "half"}}]}\n\ndata: {"error": {"message": "overloaded"}}\n\n' >"$tmp/answer"
+run
+check "a stream that breaks off is tried again, and again fails" status_is 1
+check "a broken stream is explained" grep -q 'broke off: overloaded' "$tmp/stderr"
+
+run -w soon
+check "a wait that is not a number is refused" status_is 2
 
 answer "Half a review" length
 run

@@ -67,6 +67,16 @@ lets the model write at most 8,000 tokens. At Lumo Max's prices in
 December 2026 ($1.50 a million tokens in, $5 out), that is at most
 about 12 cents, and a small change costs a few cents.
 
+## When the API fails
+
+The answer is streamed, since Lumo's gateway gives up on a connection
+that has been silent for three minutes, and a long review takes longer
+than that to write. A failure that may pass (no connection, 408, 429,
+any 5xx, or a stream that breaks off) is tried twice more, after a
+minute and then three; `-w` changes the first wait. If all three fail,
+the review is not written, and the error names the model and URL. To
+ask again for a pull request, add the label `review`.
+
 ## Trying it by hand
 
 At the top of the repository under review:
