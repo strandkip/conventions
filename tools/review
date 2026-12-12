@@ -369,7 +369,7 @@ ask() {
       --data-binary @"$tmp/request" \
       -o "$tmp/response" -w '%{http_code}' \
       "${url%/}/chat/completions" >"$tmp/status"; then
-    why="could not reach $url"
+    why="could not reach $api"
     return 1
   fi
   touch "$tmp/response"
@@ -410,6 +410,13 @@ ask() {
       2>/dev/null | tail -n 1)
     tout=$(jq -r '.usage.completion_tokens // empty' "$tmp/chunks" \
       2>/dev/null | tail -n 1)
+    # A stream that stops with neither a finish reason nor [DONE] was
+    # cut off, though the connection closed politely: half a review.
+    if [ -z "$finish" ] && ! grep -q '^data: *\[DONE\]' "$tmp/response"
+    then
+      why="the answer from $api broke off before its end"
+      return 1
+    fi
   else
     jq -r '.choices[0].message.content // ""' "$tmp/response" \
       >"$tmp/review" 2>/dev/null
