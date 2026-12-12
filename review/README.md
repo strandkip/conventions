@@ -8,11 +8,15 @@ Lumo Max, through Proton's Lumo API, unless a repository asks for
 another.
 
 - [brief.md](brief.md): the reviewer's instructions.
+- [brief-tree.md](brief-tree.md): the instructions for a review of a
+  whole repository.
 - [../tools/review](../tools/review): builds the request, asks the
   model, and writes the review as Markdown. It runs anywhere with git,
   jq and curl.
 - [../.github/workflows/review.yml](../.github/workflows/review.yml):
   the reusable workflow that runs it and posts the review.
+- [../.github/workflows/full-review.yml](../.github/workflows/full-review.yml):
+  a review of a whole repository, started by hand.
 
 ## Turning it on in a repository
 
@@ -71,3 +75,22 @@ At the top of the repository under review:
 
 Any OpenAI-compatible API will do: `-u` gives its base URL and `-m`
 the model.
+
+## Reviewing a whole repository
+
+`tools/review -a` reviews the repository as it stands at `-h` (HEAD by
+default) rather than a change: every text file under the paths given,
+or all of them, in path order, less any whose path matches a shell
+pattern given with `-x`, as far as `-s` allows. Files that do not fit
+are named at the end of the review, for a review of their own.
+
+    REVIEW_API_KEY=... sh ../conventions/tools/review -a -s 300000 \
+        -x package-lock.json -x 'regress/cases/*' src docs
+
+The workflow `full-review` does the same in Actions, started from the
+Actions tab (Run workflow) with the repository, paths and patterns, and
+leaves the review as an artifact named `review`. It posts nothing: a
+review of a whole repository wants checking before it goes anywhere,
+and an issue is the place for what survives. At 300,000 bytes, about
+75,000 tokens, and 12,000 tokens out, one part costs at most about 17
+cents.

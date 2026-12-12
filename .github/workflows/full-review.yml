@@ -1,0 +1,123 @@
+#
+# Copyright (c) 2026 Joe Abley
+#
+# Permission to use, copy, modify, and distribute this software for any
+# purpose with or without fee is hereby granted, provided that the above
+# copyright notice and this permission notice appear in all copies.
+#
+# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+# WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+# MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+# ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+# WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+# ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+# OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+#
+# Where any part of this software is not protected by copyright, the
+# author claims no rights in it, and anyone may use, copy, modify and
+# distribute it for any purpose without restriction. The disclaimer
+# above applies to it too.
+
+# A one-time review of a whole repository, or part of one, as it stands
+# (tools/review -a). It is started by hand, from the Actions tab or the
+# API, and leaves the review as an artifact named review, for whoever
+# started it to read, check and file. Large repositories are reviewed in
+# parts: name the directories in paths, and leave out generated files
+# and test corpora with exclude.
+#
+# It can read public repositories and write nothing; the key never
+# leaves the review step.
+
+name: full-review
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: The repository to review, as strandkip/NAME
+        type: string
+        required: true
+      ref:
+        description: The branch, tag or commit to review
+        type: string
+        default: main
+      paths:
+        description: Paths to review, separated by spaces; all if empty
+        type: string
+        default: ""
+      exclude:
+        description: Shell patterns of paths to leave out, separated by spaces
+        type: string
+        default: ""
+      max-bytes:
+        description: The most the model is sent, in bytes
+        type: number
+        default: 300000
+      max-tokens:
+        description: The longest review the model may write, in tokens
+        type: number
+        default: 12000
+
+permissions: {}
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check the repository's name
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+        run: |
+          case $REPOSITORY in
+            strandkip/*/* | strandkip/ | strandkip/.*)
+              echo "not a repository in strandkip: $REPOSITORY" >&2
+              exit 1
+              ;;
+
+            strandkip/*)
+              ;;
+
+            *)
+              echo "not a repository in strandkip: $REPOSITORY" >&2
+              exit 1
+              ;;
+          esac
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          path: target
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: conventions
+          persist-credentials: false
+      - name: Review
+        env:
+          REVIEW_API_KEY: ${{ secrets.LUMO_API_KEY }}
+          PATHS: ${{ inputs.paths }}
+          EXCLUDE: ${{ inputs.exclude }}
+          MAX_BYTES: ${{ inputs.max-bytes }}
+          MAX_TOKENS: ${{ inputs.max-tokens }}
+        run: |
+          cd target
+          # The patterns and paths are split on spaces, unexpanded.
+          set -f
+          set --
+          for x in $EXCLUDE
+          do
+            set -- "$@" -x "$x"
+          done
+          # shellcheck disable=SC2086
+          sh ../conventions/tools/review -a "$@" -h HEAD \
+              -c ../conventions -s "$MAX_BYTES" -t "$MAX_TOKENS" \
+              -o "$RUNNER_TEMP/review.md" $PATHS
+          touch "$RUNNER_TEMP/review.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review
+          path: ${{ runner.temp }}/review.md
+          retention-days: 30
