@@ -89,8 +89,9 @@ are named at the end of the review, for a review of their own.
 
 The workflow `full-review` does the same in Actions, started from the
 Actions tab (Run workflow) with the repository, paths and patterns, and
-leaves the review as an artifact named `review`. It posts nothing: a
-review of a whole repository wants checking before it goes anywhere,
-and an issue is the place for what survives. At 300,000 bytes, about
+an issue in this repository to post the review on, or to say why there
+is none. A review of a whole repository wants checking before anything
+is done about it: what survives goes into an issue in the repository
+reviewed. At 300,000 bytes, about
 75,000 tokens, and 12,000 tokens out, one part costs at most about 17
 cents.

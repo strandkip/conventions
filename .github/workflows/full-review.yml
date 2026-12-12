@@ -20,13 +20,17 @@
 
 # A one-time review of a whole repository, or part of one, as it stands
 # (tools/review -a). It is started by hand, from the Actions tab or the
-# API, and leaves the review as an artifact named review, for whoever
-# started it to read, check and file. Large repositories are reviewed in
-# parts: name the directories in paths, and leave out generated files
-# and test corpora with exclude.
+# API, and posts the review, or why there is none, as a comment on an
+# issue here, for whoever started it to check before filing what
+# survives in the repository reviewed. (An artifact was the first idea,
+# but downloading one goes through a storage host that an agent's
+# network may not reach.) Large repositories are reviewed in parts:
+# name the directories in paths, and leave out generated files and test
+# corpora with exclude.
 #
-# It can read public repositories and write nothing; the key never
-# leaves the review step.
+# The review job holds the key and can read public repositories but
+# write nothing. The comment job can comment on this repository's
+# issues but never sees the key.
 
 name: full-review
 
@@ -36,6 +40,10 @@ on:
       repository:
         description: The repository to review, as strandkip/NAME
         type: string
+        required: true
+      issue:
+        description: The issue in strandkip/conventions to post the review on
+        type: number
         required: true
       ref:
         description: The branch, tag or commit to review
@@ -111,13 +119,72 @@ jobs:
           do
             set -- "$@" -x "$x"
           done
+          # A failure is reported on the issue too, with what the tool
+          # said. It never prints the key, but an API's error message
+          # is not ours, so the key is taken out of it all the same.
+          set +e
           # shellcheck disable=SC2086
           sh ../conventions/tools/review -a "$@" -h HEAD \
               -c ../conventions -s "$MAX_BYTES" -t "$MAX_TOKENS" \
-              -o "$RUNNER_TEMP/review.md" $PATHS
-          touch "$RUNNER_TEMP/review.md"
+              -o "$RUNNER_TEMP/review.md" $PATHS 2>"$RUNNER_TEMP/stderr"
+          status=$?
+          awk 'BEGIN { k = ENVIRON["REVIEW_API_KEY"] }
+            {
+              while (k != "" && (i = index($0, k)) > 0)
+                $0 = substr($0, 1, i - 1) "[key]" substr($0, i + length(k))
+              print
+            }' "$RUNNER_TEMP/stderr" >"$RUNNER_TEMP/said"
+          mv "$RUNNER_TEMP/said" "$RUNNER_TEMP/stderr"
+          cat "$RUNNER_TEMP/stderr" >&2
+          if [ "$status" -ne 0 ]; then
+            {
+              printf 'No review: tools/review exited %s.\n\n```\n' "$status"
+              cat "$RUNNER_TEMP/stderr"
+              printf '```\n'
+            } >"$RUNNER_TEMP/review.md"
+          elif [ ! -s "$RUNNER_TEMP/review.md" ]; then
+            printf 'No review: nothing to review.\n\n```\n%s```\n' \
+              "$(cat "$RUNNER_TEMP/stderr")" >"$RUNNER_TEMP/review.md"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: review
           path: ${{ runner.temp }}/review.md
           retention-days: 30
+
+  comment:
+    needs: review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: review
+          path: ${{ runner.temp }}/review
+      - name: Post the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue }}
+          REPOSITORY: ${{ inputs.repository }}
+          REF: ${{ inputs.ref }}
+          PATHS: ${{ inputs.paths }}
+          EXCLUDE: ${{ inputs.exclude }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FILE: ${{ runner.temp }}/review/review.md
+        run: |
+          {
+            printf '**%s** at `%s`' "$REPOSITORY" "$REF"
+            if [ -n "$PATHS" ]; then
+              printf ', paths `%s`' "$PATHS"
+            fi
+            if [ -n "$EXCLUDE" ]; then
+              printf ', excluding `%s`' "$EXCLUDE"
+            fi
+            printf ' ([run](%s))\n\n' "$RUN"
+            cat "$FILE"
+          } >"$RUNNER_TEMP/comment.md"
+          gh api "repos/$REPO/issues/$ISSUE/comments" \
+            -F "body=@$RUNNER_TEMP/comment.md" >/dev/null
