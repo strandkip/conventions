@@ -102,6 +102,20 @@ it says otherwise; private material lives in strandkip/private.
   and only new ones reported.
 - Each commit in a series builds and passes on its own.
 
+## Review
+
+([0011](decisions/0011-review-by-a-second-model.md))
+
+- Every repository with code calls the review workflow in
+  [review/](review/README.md), so that each pull request gets a review
+  from a second model, Lumo, against these conventions and its
+  `AGENTS.md`.
+- The review is advice. Whoever drives the pull request checks every
+  finding against the code before acting on it, and answers each by
+  number: confirmed and fixed, with a test; wrong, and why; or left for
+  an issue.
+- To ask for another review after changes, add the label `review`.
+
 ## Writing
 
 - Plain British English. One space after a full stop. English plurals,

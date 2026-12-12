@@ -22,3 +22,4 @@ was recorded, the decision, and the reason.
 | [0008](0008-agent-context-files.md) | `AGENTS.md` holds the context, `CLAUDE.md` points at it | Accepted |
 | [0009](0009-no-gnu-extensions.md) | No GNU extensions, in utilities, make or awk | Accepted |
 | [0010](0010-no-claim-where-no-copyright.md) | Every `LICENCE` disclaims any claim where no copyright subsists | Proposed |
+| [0011](0011-review-by-a-second-model.md) | Every pull request is reviewed by a second model, and its findings checked | Proposed |

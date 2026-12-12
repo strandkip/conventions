@@ -1,0 +1,254 @@
+#!/bin/sh
+#
+# Copyright (c) 2026 Joe Abley
+#
+# Permission to use, copy, modify, and distribute this software for any
+# purpose with or without fee is hereby granted, provided that the above
+# copyright notice and this permission notice appear in all copies.
+#
+# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+# WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+# MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+# ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+# WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+# ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+# OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+#
+# Where any part of this software is not protected by copyright, the
+# author claims no rights in it, and anyone may use, copy, modify and
+# distribute it for any purpose without restriction. The disclaimer
+# above applies to it too.
+#
+# Tests for tools/review, against a stand-in for curl that records what
+# it was given and answers as an OpenAI-compatible API would.
+#
+# usage: sh tests/review.sh
+#
+# SH names the shell that runs tools/review; sh by default.
+
+set -u
+
+top=$(cd "$(dirname "$0")/.." && pwd)
+review=$top/tools/review
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 2' HUP INT TERM
+
+n=0
+failed=0
+
+ok() {
+  n=$((n + 1))
+  echo "ok $n - $1"
+}
+
+not_ok() {
+  n=$((n + 1))
+  failed=$((failed + 1))
+  echo "not ok $n - $1"
+}
+
+check() {
+  desc=$1
+  shift
+  if "$@" >/dev/null 2>&1; then
+    ok "$desc"
+  else
+    not_ok "$desc"
+  fi
+}
+
+# The stand-in for curl. It saves its arguments one to a line, the
+# config from its standard input and the request body, writes the
+# answer in $STUB_ANSWER to the -o file, and prints $STUB_STATUS.
+mkdir "$tmp/bin"
+cat >"$tmp/bin/curl" <<'STUB'
+#!/bin/sh
+: >"$STUB_DIR/args"
+for a
+do
+  printf '%s\n' "$a" >>"$STUB_DIR/args"
+done
+cat >"$STUB_DIR/config"
+out=
+while [ $# -gt 0 ]
+do
+  case $1 in
+    -o)
+      out=$2
+      shift
+      ;;
+
+    @*)
+      cp "${1#@}" "$STUB_DIR/request"
+      ;;
+  esac
+  shift
+done
+cp "$STUB_ANSWER" "$out"
+printf '%s' "${STUB_STATUS:-200}"
+STUB
+chmod +x "$tmp/bin/curl"
+PATH=$tmp/bin:$PATH
+STUB_DIR=$tmp
+export PATH STUB_DIR
+
+answer() {
+  jq -n --arg c "$1" --arg f "${2:-stop}" \
+    '{choices: [{message: {role: "assistant", content: $c},
+      finish_reason: $f}], usage: {prompt_tokens: 1234, completion_tokens: 56}}' \
+    >"$tmp/answer"
+}
+STUB_ANSWER=$tmp/answer
+export STUB_ANSWER
+
+# A repository to review: AGENTS.md and a script, then a change.
+repo=$tmp/repo
+git init -q "$repo"
+cd "$repo" || exit 2
+git config user.email test@example.org
+git config user.name Test
+printf '# test\n\nAGENTS-MARKER: be careful.\n' >AGENTS.md
+printf '#!/bin/sh\necho one\n' >script
+git add . && git commit -q -m base
+base=$(git rev-parse HEAD)
+printf '#!/bin/sh\necho one\necho CHANGED-LINE\n' >script
+printf '\000\001\002binary' >blob
+git add . && git commit -q -m head
+
+# run [option...]: run review with the options given, the key in $key,
+# the title and body in $title and $body, and the stand-in answering
+# with HTTP status $http. Not set with prefix assignments, which
+# OpenBSD's sh keeps after a call to a function.
+key=sekrit-key
+title=
+body=
+http=200
+run() {
+  rm -f "$tmp/args" "$tmp/config" "$tmp/request" "$tmp/out"
+  REVIEW_API_KEY=$key PR_TITLE=$title PR_BODY=$body STUB_STATUS=$http \
+    ${SH:-sh} "$review" -b "$base" -c "$top" -o "$tmp/out" "$@" \
+    >"$tmp/stdout" 2>"$tmp/stderr"
+  echo $? >"$tmp/status"
+}
+
+status_is() {
+  [ "$(cat "$tmp/status")" = "$1" ]
+}
+
+answer "1. **bug** at \`script:3\`: REVIEW-MARKER"
+title=TITLE-MARKER
+body=BODY-MARKER
+run
+title=
+body=
+check "a review exits 0" status_is 0
+check "the review is headed with the model" grep -q '^## Review by lumo-max$' "$tmp/out"
+check "the review holds the model's answer" grep -q REVIEW-MARKER "$tmp/out"
+check "the review counts the tokens" grep -q '1234 tokens in, 56 out' "$tmp/out"
+check "the API is asked at the Lumo URL" \
+  grep -qx 'https://lumo-api.proton.me/v1/chat/completions' "$tmp/args"
+check "the key goes to curl on its standard input" \
+  grep -q 'Bearer sekrit-key' "$tmp/config"
+check "the key is not on curl's command line" \
+  sh -c "! grep -q sekrit '$tmp/args'"
+check "the model is lumo-max" \
+  jq -e '.model == "lumo-max"' "$tmp/request"
+check "the brief is the system message" \
+  jq -e '.messages[0].role == "system" and (.messages[0].content | contains("independent reviewer"))' "$tmp/request"
+check "the conventions are sent" \
+  jq -e '.messages[1].content | contains("# Strandkip conventions")' "$tmp/request"
+check "the decisions index is sent" \
+  jq -e '.messages[1].content | contains("# Decision records")' "$tmp/request"
+check "AGENTS.md is sent" \
+  jq -e '.messages[1].content | contains("AGENTS-MARKER")' "$tmp/request"
+check "the title and description are sent" \
+  jq -e '.messages[1].content | contains("TITLE-MARKER") and contains("BODY-MARKER")' "$tmp/request"
+check "the diff is sent" \
+  jq -e '.messages[1].content | contains("+echo CHANGED-LINE")' "$tmp/request"
+check "the whole changed file is sent" \
+  jq -e '.messages[1].content | contains("The whole of script")' "$tmp/request"
+check "a binary file is not sent whole" \
+  jq -e '.messages[1].content | contains("The whole of blob") | not' "$tmp/request"
+check "max_tokens is 8000 by default" \
+  jq -e '.max_tokens == 8000' "$tmp/request"
+
+run -m other-model -u https://api.example.org/v1/ -t 100
+check "-m names the model" jq -e '.model == "other-model"' "$tmp/request"
+check "-u names the API, without a doubled slash" \
+  grep -qx 'https://api.example.org/v1/chat/completions' "$tmp/args"
+check "-t sets max_tokens" jq -e '.max_tokens == 100' "$tmp/request"
+check "-m names the model in the heading" grep -q '^## Review by other-model$' "$tmp/out"
+
+# A budget too small for the whole diff.
+i=0
+: >big
+while [ $i -lt 2000 ]
+do
+  echo "line $i of a long file" >>big
+  i=$((i + 1))
+done
+git add big && git commit -q -m big
+ctx=$(cat "$top/CONVENTIONS.md" "$top/decisions/README.md" AGENTS.md | wc -c)
+run -s $((ctx + 5000))
+check "a cut diff still gives a review" status_is 0
+check "a cut diff is marked in what is sent" \
+  jq -e '.messages[1].content | contains("[The diff was cut here")' "$tmp/request"
+check "a cut diff is noted in the review" grep -q 'end of it was cut' "$tmp/out"
+check "no whole file is sent with a cut diff" \
+  jq -e '.messages[1].content | contains("The whole of") | not' "$tmp/request"
+check "what is sent stays near the budget" \
+  test "$(jq -r '.messages[1].content' "$tmp/request" | wc -c)" -le $((ctx + 5000 + 400))
+
+run -s $((ctx + 500))
+check "a budget with no room for the diff is refused" status_is 2
+
+key=
+run
+key=sekrit-key
+check "no key is refused" status_is 2
+check "no key, no request" test ! -f "$tmp/args"
+
+key='bad"key'
+run
+check "a key with a double quote is refused" status_is 2
+key='bad\key'
+run
+check "a key with a backslash is refused" status_is 2
+key=sekrit-key
+
+run -u http://api.example.org/v1
+check "an API over plain http is refused" status_is 2
+check "plain http, no request" test ! -f "$tmp/args"
+
+run -s lots
+check "a budget that is not a number is refused" status_is 2
+
+run -b no-such-commit
+check "an unknown base is refused" status_is 2
+
+echo '{"error": {"message": "invalid key"}}' >"$tmp/answer"
+http=401
+run
+http=200
+check "an API error exits 1" status_is 1
+check "an API error is explained" grep -q 'answered 401: invalid key' "$tmp/stderr"
+check "an API error writes no review" test ! -f "$tmp/out"
+
+echo '{"choices": [{"message": {"content": ""}}]}' >"$tmp/answer"
+run
+check "an empty answer exits 1" status_is 1
+
+answer "Half a review" length
+run
+check "a review cut at its length limit is noted" \
+  grep -q 'reached its length limit' "$tmp/out"
+
+answer "unused"
+run -b HEAD
+check "nothing to review exits 0" status_is 0
+check "nothing to review writes nothing" test ! -f "$tmp/out"
+check "nothing to review asks nothing" test ! -f "$tmp/args"
+
+echo "1..$n"
+[ "$failed" -eq 0 ]

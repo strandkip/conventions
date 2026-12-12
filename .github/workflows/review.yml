@@ -1,0 +1,131 @@
+#
+# Copyright (c) 2026 Joe Abley
+#
+# Permission to use, copy, modify, and distribute this software for any
+# purpose with or without fee is hereby granted, provided that the above
+# copyright notice and this permission notice appear in all copies.
+#
+# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+# WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+# MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+# ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+# WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+# ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+# OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+#
+# Where any part of this software is not protected by copyright, the
+# author claims no rights in it, and anyone may use, copy, modify and
+# distribute it for any purpose without restriction. The disclaimer
+# above applies to it too.
+
+# A review of each pull request by a language model that is not the one
+# that wrote it, against these conventions and the repository's
+# AGENTS.md (decision 0011). Repositories call this workflow; see
+# review/README.md for the ten lines that do it.
+#
+# The review job holds the API key and can read the repository but
+# write nothing. The comment job can post to the pull request but never
+# sees the key. Pull requests from forks are skipped: GitHub gives them
+# no secrets, and their text is not ours.
+
+name: review
+
+on:
+  workflow_call:
+    inputs:
+      base-url:
+        description: The OpenAI-compatible API's base URL
+        type: string
+        default: https://lumo-api.proton.me/v1
+      model:
+        description: The model to ask
+        type: string
+        default: lumo-max
+      max-bytes:
+        description: The most the model is sent, in bytes
+        type: number
+        default: 200000
+      max-tokens:
+        description: The longest review the model may write, in tokens
+        type: number
+        default: 8000
+      conventions-ref:
+        description: The branch, tag or commit of strandkip/conventions to use
+        type: string
+        default: main
+    secrets:
+      REVIEW_API_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  review:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: strandkip/conventions
+          ref: ${{ inputs.conventions-ref }}
+          path: .review-conventions
+          persist-credentials: false
+      - name: Review
+        env:
+          REVIEW_API_KEY: ${{ secrets.REVIEW_API_KEY }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          URL: ${{ inputs.base-url }}
+          MODEL: ${{ inputs.model }}
+          MAX_BYTES: ${{ inputs.max-bytes }}
+          MAX_TOKENS: ${{ inputs.max-tokens }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          sh .review-conventions/tools/review -b "$BASE" -h "$HEAD" \
+              -c .review-conventions -u "$URL" -m "$MODEL" \
+              -s "$MAX_BYTES" -t "$MAX_TOKENS" -o "$RUNNER_TEMP/review.md"
+          touch "$RUNNER_TEMP/review.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review
+          path: ${{ runner.temp }}/review.md
+          retention-days: 7
+
+  comment:
+    needs: review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: review
+          path: ${{ runner.temp }}/review
+      - name: Post the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LABEL: ${{ github.event.label.name }}
+          FILE: ${{ runner.temp }}/review/review.md
+        run: |
+          if [ -s "$FILE" ]; then
+            gh api "repos/$REPO/issues/$PR/comments" -F "body=@$FILE" >/dev/null
+          fi
+          # A review asked for by label: take the label off, so that
+          # putting it back asks again.
+          if [ "$LABEL" = review ]; then
+            gh api -X DELETE "repos/$REPO/issues/$PR/labels/review" >/dev/null || :
+          fi

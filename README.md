@@ -5,6 +5,8 @@ How work is done in the Strandkip repositories, and why.
 - [CONVENTIONS.md](CONVENTIONS.md): the rules, for people and for coding
   agents alike.
 - [decisions/](decisions/README.md): the reasons, one record each.
+- [review/](review/README.md): the review of every pull request by a
+  second model, and how a repository turns it on.
 - [tools/check-licence](tools/check-licence): checks that a repository
   has an ISC `LICENCE`, ending with the paragraph for parts without
   copyright, and a licence header in every source file it owns.
