@@ -81,7 +81,7 @@ jobs:
           REPOSITORY: ${{ inputs.repository }}
         run: |
           case $REPOSITORY in
-            strandkip/*/* | strandkip/ | strandkip/.*)
+            strandkip/*/* | strandkip/ | strandkip/. | strandkip/..)
               echo "not a repository in strandkip: $REPOSITORY" >&2
               exit 1
               ;;
