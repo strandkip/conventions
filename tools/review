@@ -50,6 +50,7 @@
 set -u
 
 base=origin/main
+gotbase=
 head=HEAD
 conv=$(dirname "$0")/..
 model=lumo-max
@@ -81,6 +82,7 @@ do
 
     b)
       base=$OPTARG
+      gotbase=1
       ;;
 
     c)
@@ -125,6 +127,8 @@ shift $((OPTIND - 1))
 if [ -z "$all" ]; then
   [ $# -eq 0 ] || usage
   [ -z "$excl" ] || usage
+else
+  [ -z "$gotbase" ] || usage
 fi
 
 case $max in
@@ -259,7 +263,10 @@ if [ -n "$all" ]; then
   : >"$tmp/left-out"
   while IFS= read -r path
   do
-    git show "$head:$path" >"$tmp/file" || continue
+    if ! git show "$head:$path" >"$tmp/file"; then
+      printf '%s\n' "$path" >>"$tmp/left-out"
+      continue
+    fi
     fsize=$(size "$tmp/file")
     if [ "$fsize" -lt "$left" ]; then
       {
@@ -274,7 +281,7 @@ if [ -n "$all" ]; then
   if [ -s "$tmp/left-out" ]; then
     # The backquotes are Markdown's, for the paths.
     # shellcheck disable=SC2016
-    notes="Left out for want of room, for a review of their own: $(
+    notes="Left out, for want of room or unreadable, for a review of their own: $(
       awk '{ printf "%s`%s`", (NR > 1 ? ", " : ""), $0 }' "$tmp/left-out")."
   fi
 else

@@ -124,10 +124,15 @@ key=sekrit-key
 title=
 body=
 http=200
+# A whole-tree run, with -a first, is given no base.
 run() {
   rm -f "$tmp/args" "$tmp/config" "$tmp/request" "$tmp/out"
+  b="-b $base"
+  [ "${1:-}" = -a ] && b=
+  # Split on purpose: one option and its value, or nothing.
+  # shellcheck disable=SC2086
   REVIEW_API_KEY=$key PR_TITLE=$title PR_BODY=$body STUB_STATUS=$http \
-    ${SH:-sh} "$review" -b "$base" -c "$top" -o "$tmp/out" "$@" \
+    ${SH:-sh} "$review" $b -c "$top" -o "$tmp/out" "$@" \
     >"$tmp/stdout" 2>"$tmp/stderr"
   echo $? >"$tmp/status"
 }
@@ -292,7 +297,7 @@ check "a whole tree too big for the budget still gives a review" status_is 0
 check "files left out are not sent" \
   jq -e '.messages[1].content | contains("line 1999 of") | not' "$tmp/request"
 # shellcheck disable=SC2016
-check "files left out are named in the review" grep -q 'Left out for want of room.*`big`' "$tmp/out"
+check "files left out are named in the review" grep -q 'Left out, for want of room or unreadable.*`big`' "$tmp/out"
 check "files that fit are still sent" \
   jq -e '.messages[1].content | contains("SUB-A-MARKER")' "$tmp/request"
 check "what is sent stays within the budget" \
@@ -306,6 +311,11 @@ run -x '*.lock'
 check "-x without -a is refused" status_is 2
 run sub
 check "paths without -a are refused" status_is 2
+
+# Without run, which gives no -b with -a.
+REVIEW_API_KEY=$key ${SH:-sh} "$review" -a -b "$base" -c "$top" \
+  -o "$tmp/out" >/dev/null 2>&1
+check "-b with -a is refused" test $? -eq 2
 
 echo "1..$n"
 [ "$failed" -eq 0 ]
