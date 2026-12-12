@@ -26,6 +26,7 @@
 #
 # usage: review [-b base] [-c conventions] [-h head] [-m model]
 #               [-o output] [-s max-bytes] [-t max-tokens] [-u base-url]
+#               [-w wait]
 #        review -a [-x exclude]... [options] [path ...]
 #
 # With -a, it reviews the repository as it stands at head instead of a
@@ -41,6 +42,12 @@
 # head, the pull request's title and body from PR_TITLE and PR_BODY, the
 # diff, and the whole of each changed file. max-bytes and max-tokens
 # bound what one review can cost.
+#
+# The answer is streamed, since a gateway may give up on a connection
+# that is silent while the model writes: Lumo's did, after three
+# minutes. A failure that may pass (no connection, a 408, 429 or 5xx,
+# or an error in the stream) is tried twice more, after wait seconds
+# (60) and then three times that.
 #
 # The API key is read from REVIEW_API_KEY and handed to curl on its
 # standard input, never on a command line. Exits 0 when the review is
@@ -59,11 +66,13 @@ all=
 excl=
 max=200000
 maxtokens=8000
+wait=60
 url=https://lumo-api.proton.me/v1
 
 usage() {
   echo "usage: review [-b base] [-c conventions] [-h head] [-m model]" >&2
   echo "              [-o output] [-s max-bytes] [-t max-tokens] [-u base-url]" >&2
+  echo "              [-w wait]" >&2
   echo "       review -a [-x exclude]... [options] [path ...]" >&2
   exit 2
 }
@@ -73,7 +82,7 @@ die() {
   exit "${2:-2}"
 }
 
-while getopts ab:c:h:m:o:s:t:u:x: opt
+while getopts ab:c:h:m:o:s:t:u:w:x: opt
 do
   case $opt in
     a)
@@ -113,6 +122,10 @@ do
       url=$OPTARG
       ;;
 
+    w)
+      wait=$OPTARG
+      ;;
+
     x)
       excl="$excl$OPTARG
 "
@@ -139,6 +152,11 @@ esac
 case $maxtokens in
   '' | *[!0-9]*)
     die "max-tokens must be a number: $maxtokens"
+    ;;
+esac
+case $wait in
+  '' | *[!0-9]*)
+    die "wait must be a number: $wait"
     ;;
 esac
 case $url in
@@ -334,39 +352,107 @@ fi
 
 jq -n --arg model "$model" --argjson max "$maxtokens" \
   --rawfile brief "$conv/$brief" --rawfile context "$tmp/context" \
-  '{model: $model, max_tokens: $max, messages: [
+  '{model: $model, max_tokens: $max, stream: true,
+    stream_options: {include_usage: true}, messages: [
     {role: "system", content: $brief},
     {role: "user", content: $context}]}' >"$tmp/request" || exit 2
 
-printf 'header = "Authorization: Bearer %s"\n' "$key" |
-  curl -sS --config - --max-time 600 \
-    -H 'Content-Type: application/json' \
-    --data-binary @"$tmp/request" \
-    -o "$tmp/response" -w '%{http_code}' \
-    "${url%/}/chat/completions" >"$tmp/status" ||
-  die "could not reach $url" 1
+api="$model at ${url%/}/chat/completions"
 
-status=$(cat "$tmp/status")
-case $status in
-  2??)
-    ;;
+# ask: one request. Sets $why, and returns 0 with the review in
+# $tmp/review, 1 on a failure worth trying again, 2 on any other.
+ask() {
+  rm -f "$tmp/response" "$tmp/review"
+  if ! printf 'header = "Authorization: Bearer %s"\n' "$key" |
+    curl -sS --config - --max-time 600 \
+      -H 'Content-Type: application/json' \
+      --data-binary @"$tmp/request" \
+      -o "$tmp/response" -w '%{http_code}' \
+      "${url%/}/chat/completions" >"$tmp/status"; then
+    why="could not reach $url"
+    return 1
+  fi
+  touch "$tmp/response"
+  status=$(cat "$tmp/status")
+  case $status in
+    2??)
+      ;;
 
-  *)
-    msg=$(jq -r '.error.message // .error // empty' "$tmp/response" 2>/dev/null)
-    die "the API answered $status${msg:+: $msg}" 1
-    ;;
-esac
+    *)
+      msg=$(jq -r '.error.message // .error // empty' "$tmp/response" \
+        2>/dev/null)
+      why="$api answered $status${msg:+: $msg}"
+      case $status in
+        000 | 408 | 429 | 5??)
+          return 1
+          ;;
+      esac
+      return 2
+      ;;
+  esac
 
-jq -r '.choices[0].message.content // "" | select(test("\\S"))' "$tmp/response" \
-  >"$tmp/review" 2>/dev/null
-[ -s "$tmp/review" ] || die "the API's answer held no review" 1
+  # A stream is lines of "data: " and a JSON chunk, ending with
+  # "data: [DONE]"; an API that does not stream answers in one piece.
+  if grep -q '^data:' "$tmp/response"; then
+    sed -n 's/^data: *//p' "$tmp/response" | grep -v '^\[DONE\]' \
+      >"$tmp/chunks"
+    msg=$(jq -r '.error.message // .error // empty' "$tmp/chunks" \
+      2>/dev/null | head -n 1)
+    if [ -n "$msg" ]; then
+      why="the answer from $api broke off: $msg"
+      return 1
+    fi
+    jq -j '.choices[0].delta.content // empty' "$tmp/chunks" \
+      >"$tmp/review" 2>/dev/null
+    finish=$(jq -r '.choices[0].finish_reason // empty' "$tmp/chunks" \
+      2>/dev/null | tail -n 1)
+    tin=$(jq -r '.usage.prompt_tokens // empty' "$tmp/chunks" \
+      2>/dev/null | tail -n 1)
+    tout=$(jq -r '.usage.completion_tokens // empty' "$tmp/chunks" \
+      2>/dev/null | tail -n 1)
+  else
+    jq -r '.choices[0].message.content // ""' "$tmp/response" \
+      >"$tmp/review" 2>/dev/null
+    finish=$(jq -r '.choices[0].finish_reason // empty' "$tmp/response" \
+      2>/dev/null)
+    tin=$(jq -r '.usage.prompt_tokens // empty' "$tmp/response" 2>/dev/null)
+    tout=$(jq -r '.usage.completion_tokens // empty' "$tmp/response" \
+      2>/dev/null)
+  fi
+  if ! grep -q '[^[:space:]]' "$tmp/review" 2>/dev/null; then
+    # What came back, to show what was not understood: the answer
+    # holds nothing secret.
+    start=$(dd if="$tmp/response" bs=600 count=1 2>/dev/null | tr -c '[:print:]\n' ' ')
+    if [ "$finish" = length ]; then
+      why="the answer from $api reached its length limit before the review began; give more max-tokens"
+    else
+      why="the answer from $api held no review; it began:
+$start"
+    fi
+    return 2
+  fi
+  return 0
+}
 
-finish=$(jq -r '.choices[0].finish_reason // empty' "$tmp/response")
+try=1
+pause=$wait
+while :
+do
+  ask
+  r=$?
+  [ "$r" -eq 0 ] && break
+  [ "$r" -eq 1 ] && [ "$try" -lt 3 ] || die "$why" 1
+  echo "review: $why; trying again in $pause seconds" >&2
+  sleep "$pause"
+  try=$((try + 1))
+  pause=$((pause * 3))
+done
+
 if [ "$finish" = length ]; then
   notes="${notes:+$notes }The review reached its length limit and may be cut short."
 fi
-tin=$(jq -r '.usage.prompt_tokens // "?"' "$tmp/response")
-tout=$(jq -r '.usage.completion_tokens // "?"' "$tmp/response")
+tin=${tin:-?}
+tout=${tout:-?}
 h=$(git rev-parse --short "$head^{commit}")
 if [ -n "$all" ]; then
   title="Whole-repository review by $model"
