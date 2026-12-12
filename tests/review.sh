@@ -124,10 +124,15 @@ key=sekrit-key
 title=
 body=
 http=200
+# A whole-tree run, with -a first, is given no base.
 run() {
   rm -f "$tmp/args" "$tmp/config" "$tmp/request" "$tmp/out"
+  b="-b $base"
+  [ "${1:-}" = -a ] && b=
+  # Split on purpose: one option and its value, or nothing.
+  # shellcheck disable=SC2086
   REVIEW_API_KEY=$key PR_TITLE=$title PR_BODY=$body STUB_STATUS=$http \
-    ${SH:-sh} "$review" -b "$base" -c "$top" -o "$tmp/out" "$@" \
+    ${SH:-sh} "$review" $b -c "$top" -o "$tmp/out" "$@" \
     >"$tmp/stdout" 2>"$tmp/stderr"
   echo $? >"$tmp/status"
 }
@@ -249,6 +254,68 @@ run -b HEAD
 check "nothing to review exits 0" status_is 0
 check "nothing to review writes nothing" test ! -f "$tmp/out"
 check "nothing to review asks nothing" test ! -f "$tmp/args"
+
+# The whole tree, with -a.
+mkdir sub
+echo 'SUB-A-MARKER' >sub/a.txt
+echo 'SUB-LOCK-MARKER' >sub/b.lock
+git add sub && git commit -q -m sub
+answer "1. **gap** at \`script:2\`: TREE-MARKER"
+run -a
+check "a whole-tree review exits 0" status_is 0
+check "a whole-tree review says so in its heading" \
+  grep -q '^## Whole-repository review by lumo-max$' "$tmp/out"
+check "a whole-tree review holds the model's answer" grep -q TREE-MARKER "$tmp/out"
+check "a whole-tree review has its own brief" \
+  jq -e '.messages[0].content | contains("as it stands, not a change")' "$tmp/request"
+check "a whole-tree review sends the files" \
+  jq -e '.messages[1].content | contains("echo CHANGED-LINE") and contains("SUB-A-MARKER") and contains("line 1999 of")' "$tmp/request"
+check "a whole-tree review sends no binary file" \
+  jq -e '.messages[1].content | contains("===== blob =====") | not' "$tmp/request"
+check "a whole-tree review sends no diff" \
+  jq -e '.messages[1].content | contains("The diff,") | not' "$tmp/request"
+check "a whole-tree review sends AGENTS.md once" \
+  test "$(jq -r '.messages[1].content' "$tmp/request" | grep -c AGENTS-MARKER)" -eq 1
+
+run -a sub
+check "paths limit a whole-tree review" \
+  jq -e '.messages[1].content | contains("SUB-A-MARKER") and (contains("echo CHANGED-LINE") | not)' "$tmp/request"
+check "paths are named in the footer" grep -q '(sub) by lumo-max' "$tmp/out"
+
+run -a -x '*.lock' -x 'big'
+check "-x leaves out what matches" \
+  jq -e '.messages[1].content | (contains("SUB-LOCK-MARKER") or contains("line 1999 of")) | not' "$tmp/request"
+check "-x leaves in what does not match" \
+  jq -e '.messages[1].content | contains("SUB-A-MARKER")' "$tmp/request"
+
+run -a -x 'sub/*'
+check "a -x pattern's star crosses slashes" \
+  jq -e '.messages[1].content | (contains("SUB-A-MARKER") or contains("SUB-LOCK-MARKER")) | not' "$tmp/request"
+
+run -a -s $((ctx + 5000))
+check "a whole tree too big for the budget still gives a review" status_is 0
+check "files left out are not sent" \
+  jq -e '.messages[1].content | contains("line 1999 of") | not' "$tmp/request"
+# shellcheck disable=SC2016
+check "files left out are named in the review" grep -q 'Left out, for want of room or unreadable.*`big`' "$tmp/out"
+check "files that fit are still sent" \
+  jq -e '.messages[1].content | contains("SUB-A-MARKER")' "$tmp/request"
+check "what is sent stays within the budget" \
+  test "$(jq -r '.messages[1].content' "$tmp/request" | wc -c)" -le $((ctx + 5000))
+
+run -a no-such-path
+check "a whole tree with nothing in it exits 0" status_is 0
+check "a whole tree with nothing in it asks nothing" test ! -f "$tmp/args"
+
+run -x '*.lock'
+check "-x without -a is refused" status_is 2
+run sub
+check "paths without -a are refused" status_is 2
+
+# Without run, which gives no -b with -a.
+REVIEW_API_KEY=$key ${SH:-sh} "$review" -a -b "$base" -c "$top" \
+  -o "$tmp/out" >/dev/null 2>&1
+check "-b with -a is refused" test $? -eq 2
 
 echo "1..$n"
 [ "$failed" -eq 0 ]

@@ -26,6 +26,14 @@
 #
 # usage: review [-b base] [-c conventions] [-h head] [-m model]
 #               [-o output] [-s max-bytes] [-t max-tokens] [-u base-url]
+#        review -a [-x exclude]... [options] [path ...]
+#
+# With -a, it reviews the repository as it stands at head instead of a
+# change: every text file under the paths given (all of them if none),
+# in path order, as far as max-bytes allows, less any whose path matches
+# a shell pattern given with -x. The brief is review/brief-tree.md, and
+# the files left out for want of room are named at the end of the
+# review, so that they can go in a review of their own.
 #
 # Run it at the top of the repository under review. The model is sent
 # the brief in review/brief.md as its instructions, then, as far as
@@ -42,10 +50,13 @@
 set -u
 
 base=origin/main
+gotbase=
 head=HEAD
 conv=$(dirname "$0")/..
 model=lumo-max
 out=
+all=
+excl=
 max=200000
 maxtokens=8000
 url=https://lumo-api.proton.me/v1
@@ -53,6 +64,7 @@ url=https://lumo-api.proton.me/v1
 usage() {
   echo "usage: review [-b base] [-c conventions] [-h head] [-m model]" >&2
   echo "              [-o output] [-s max-bytes] [-t max-tokens] [-u base-url]" >&2
+  echo "       review -a [-x exclude]... [options] [path ...]" >&2
   exit 2
 }
 
@@ -61,11 +73,16 @@ die() {
   exit "${2:-2}"
 }
 
-while getopts b:c:h:m:o:s:t:u: opt
+while getopts ab:c:h:m:o:s:t:u:x: opt
 do
   case $opt in
+    a)
+      all=1
+      ;;
+
     b)
       base=$OPTARG
+      gotbase=1
       ;;
 
     c)
@@ -96,13 +113,23 @@ do
       url=$OPTARG
       ;;
 
+    x)
+      excl="$excl$OPTARG
+"
+      ;;
+
     *)
       usage
       ;;
   esac
 done
 shift $((OPTIND - 1))
-[ $# -eq 0 ] || usage
+if [ -z "$all" ]; then
+  [ $# -eq 0 ] || usage
+  [ -z "$excl" ] || usage
+else
+  [ -z "$gotbase" ] || usage
+fi
 
 case $max in
   '' | *[!0-9]*)
@@ -134,12 +161,16 @@ case $key in
     ;;
 esac
 
-for f in CONVENTIONS.md decisions/README.md review/brief.md
+brief=review/brief.md
+[ -n "$all" ] && brief=review/brief-tree.md
+for f in CONVENTIONS.md decisions/README.md "$brief"
 do
   [ -f "$conv/$f" ] || die "not found: $conv/$f"
 done
-git rev-parse --verify -q "$base^{commit}" >/dev/null ||
-  die "no such commit: $base"
+if [ -z "$all" ]; then
+  git rev-parse --verify -q "$base^{commit}" >/dev/null ||
+    die "no such commit: $base"
+fi
 git rev-parse --verify -q "$head^{commit}" >/dev/null ||
   die "no such commit: $head"
 
@@ -163,11 +194,47 @@ section() {
   printf '\n===== %s =====\n\n' "$1"
 }
 
-git diff --no-color --no-ext-diff --no-renames --unified=10 \
-  "$base...$head" -- >"$tmp/diff" || exit 2
-if [ ! -s "$tmp/diff" ]; then
-  echo "review: nothing changed between $base and $head" >&2
-  exit 0
+# excluded PATH: whether PATH matches a pattern given with -x.
+excluded() {
+  printf '%s' "$excl" | {
+    while IFS= read -r pat
+    do
+      # Unquoted on purpose: the pattern is a shell pattern.
+      # shellcheck disable=SC2254
+      case $1 in
+        $pat)
+          exit 0
+          ;;
+      esac
+    done
+    exit 1
+  }
+}
+
+if [ -n "$all" ]; then
+  # Text files only: git grep -I leaves out the binary ones.
+  git -c core.quotePath=false grep -I -l -e '' "$head" -- "$@" \
+    >"$tmp/grep" 2>/dev/null
+  : >"$tmp/tree"
+  while IFS= read -r hit
+  do
+    path=${hit#*:}
+    # AGENTS.md is sent anyway, with the conventions.
+    [ "$path" = AGENTS.md ] && continue
+    excluded "$path" && continue
+    printf '%s\n' "$path" >>"$tmp/tree"
+  done <"$tmp/grep"
+  if [ ! -s "$tmp/tree" ]; then
+    echo "review: no text files to review at $head" >&2
+    exit 0
+  fi
+else
+  git diff --no-color --no-ext-diff --no-renames --unified=10 \
+    "$base...$head" -- >"$tmp/diff" || exit 2
+  if [ ! -s "$tmp/diff" ]; then
+    echo "review: nothing changed between $base and $head" >&2
+    exit 0
+  fi
 fi
 
 # What every review needs, whatever the budget.
@@ -188,57 +255,85 @@ fi
 
 left=$((max - $(size "$tmp/context")))
 [ "$left" -gt 1000 ] ||
-  die "max-bytes $max leaves no room for the diff"
+  die "max-bytes $max leaves no room for the code"
 
 notes=
-dsize=$(size "$tmp/diff")
-{
-  section "The diff, $base...$head"
-  if [ "$dsize" -le "$left" ]; then
-    cat "$tmp/diff"
-  else
-    clip "$tmp/diff" "$left"
-    printf '\n[The diff was cut here: it is %s bytes, and the budget had room for %s.]\n' \
-      "$dsize" "$left"
+if [ -n "$all" ]; then
+  # The whole tree, in path order, while it fits; the rest are named.
+  : >"$tmp/left-out"
+  while IFS= read -r path
+  do
+    if ! git show "$head:$path" >"$tmp/file"; then
+      printf '%s\n' "$path" >>"$tmp/left-out"
+      continue
+    fi
+    fsize=$(size "$tmp/file")
+    if [ "$fsize" -lt "$left" ]; then
+      {
+        section "$path"
+        cat "$tmp/file"
+      } >>"$tmp/context"
+      left=$((left - fsize - ${#path} - 20))
+    else
+      printf '%s\n' "$path" >>"$tmp/left-out"
+    fi
+  done <"$tmp/tree"
+  if [ -s "$tmp/left-out" ]; then
+    # The backquotes are Markdown's, for the paths.
+    # shellcheck disable=SC2016
+    notes="Left out, for want of room or unreadable, for a review of their own: $(
+      awk '{ printf "%s`%s`", (NR > 1 ? ", " : ""), $0 }' "$tmp/left-out")."
   fi
-} >>"$tmp/context"
-if [ "$dsize" -gt "$left" ]; then
-  notes="The diff was longer than the budget, so the end of it was cut, and no whole files were sent."
-  left=0
 else
-  left=$((left - dsize))
-fi
-
-# Then whole changed files, at head, smallest first, while they fit.
-tab=$(printf '\t')
-skipped=0
-git -c core.quotePath=false diff --numstat --no-renames --diff-filter=d \
-  "$base...$head" -- >"$tmp/numstat" || exit 2
-while IFS="$tab" read -r added _ path
-do
-  [ "$added" = - ] && continue
-  git cat-file -e "$head:$path" 2>/dev/null || continue
-  git show "$head:$path" >"$tmp/file" || continue
-  printf '%s\t%s\n' "$(size "$tmp/file")" "$path"
-done <"$tmp/numstat" | sort -n >"$tmp/files"
-while IFS="$tab" read -r fsize path
-do
-  if [ "$left" -gt 0 ] && [ "$fsize" -lt "$left" ]; then
-    {
-      section "The whole of $path, at $head"
-      git show "$head:$path"
-    } >>"$tmp/context"
-    left=$((left - fsize - ${#path} - 40))
+  dsize=$(size "$tmp/diff")
+  {
+    section "The diff, $base...$head"
+    if [ "$dsize" -le "$left" ]; then
+      cat "$tmp/diff"
+    else
+      clip "$tmp/diff" "$left"
+      printf '\n[The diff was cut here: it is %s bytes, and the budget had room for %s.]\n' \
+        "$dsize" "$left"
+    fi
+  } >>"$tmp/context"
+  if [ "$dsize" -gt "$left" ]; then
+    notes="The diff was longer than the budget, so the end of it was cut, and no whole files were sent."
+    left=0
   else
-    skipped=$((skipped + 1))
+    left=$((left - dsize))
   fi
-done <"$tmp/files"
-if [ "$skipped" -gt 0 ] && [ -z "$notes" ]; then
-  notes="$skipped changed file(s) did not fit in the budget and were seen only through the diff."
+
+  # Then whole changed files, at head, smallest first, while they fit.
+  tab=$(printf '\t')
+  skipped=0
+  git -c core.quotePath=false diff --numstat --no-renames --diff-filter=d \
+    "$base...$head" -- >"$tmp/numstat" || exit 2
+  while IFS="$tab" read -r added _ path
+  do
+    [ "$added" = - ] && continue
+    git cat-file -e "$head:$path" 2>/dev/null || continue
+    git show "$head:$path" >"$tmp/file" || continue
+    printf '%s\t%s\n' "$(size "$tmp/file")" "$path"
+  done <"$tmp/numstat" | sort -n >"$tmp/files"
+  while IFS="$tab" read -r fsize path
+  do
+    if [ "$left" -gt 0 ] && [ "$fsize" -lt "$left" ]; then
+      {
+        section "The whole of $path, at $head"
+        git show "$head:$path"
+      } >>"$tmp/context"
+      left=$((left - fsize - ${#path} - 40))
+    else
+      skipped=$((skipped + 1))
+    fi
+  done <"$tmp/files"
+  if [ "$skipped" -gt 0 ] && [ -z "$notes" ]; then
+    notes="$skipped changed file(s) did not fit in the budget and were seen only through the diff."
+  fi
 fi
 
 jq -n --arg model "$model" --argjson max "$maxtokens" \
-  --rawfile brief "$conv/review/brief.md" --rawfile context "$tmp/context" \
+  --rawfile brief "$conv/$brief" --rawfile context "$tmp/context" \
   '{model: $model, max_tokens: $max, messages: [
     {role: "system", content: $brief},
     {role: "user", content: $context}]}' >"$tmp/request" || exit 2
@@ -272,15 +367,21 @@ if [ "$finish" = length ]; then
 fi
 tin=$(jq -r '.usage.prompt_tokens // "?"' "$tmp/response")
 tout=$(jq -r '.usage.completion_tokens // "?"' "$tmp/response")
-b=$(git rev-parse --short "$base^{commit}")
 h=$(git rev-parse --short "$head^{commit}")
+if [ -n "$all" ]; then
+  title="Whole-repository review by $model"
+  what="$h${1:+ (${*})}"
+else
+  title="Review by $model"
+  what="$(git rev-parse --short "$base^{commit}")...$h"
+fi
 
 {
-  printf '## Review by %s\n\n' "$model"
+  printf '## %s\n\n' "$title"
   cat "$tmp/review"
   printf '\n\n---\n\n'
-  printf '_An automated review of %s...%s by %s, through the review workflow in [strandkip/conventions](https://github.com/strandkip/conventions). ' \
-    "$b" "$h" "$model"
+  printf '_An automated review of %s by %s, through the review workflow in [strandkip/conventions](https://github.com/strandkip/conventions). ' \
+    "$what" "$model"
   printf 'It is advice, not a verdict: each finding is checked against the code before anything changes. '
   printf '%s tokens in, %s out.' "$tin" "$tout"
   if [ -n "$notes" ]; then
