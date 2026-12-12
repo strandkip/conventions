@@ -11,6 +11,7 @@ How work is done in the Strandkip repositories, and why.
   has an ISC `LICENCE`, ending with the paragraph for parts without
   copyright, and a licence header in every source file it owns.
 
+This repository's own context for agents is in [AGENTS.md](AGENTS.md).
 Each repository's `AGENTS.md` points here and covers what is specific to
 it. The organisation's GitHub profile page and default `SECURITY.md` are
 in strandkip/.github, which coding agents in cloud sessions cannot
