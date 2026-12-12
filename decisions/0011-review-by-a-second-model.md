@@ -45,6 +45,12 @@ with the maintainer's Proton plan, so the credit is a hard monthly
 limit. Its API is OpenAI-compatible, so changing reviewer later means
 changing a URL, a model name and a key.
 
+Repositories call the workflow at `@main`, not at a tag or commit.
+Every change to it comes through a reviewed pull request here, merged
+by the maintainer, and pinning would mean a pull request in every
+repository for each change. Reopening a pull request does not ask
+again; the label does.
+
 A review on every push would multiply the cost by the number of fix-ups,
 and a comment command would let anyone who can comment on a public
 repository spend the credit; a label needs triage access.
