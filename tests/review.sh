@@ -280,6 +280,12 @@ run
 check "an empty answer exits 1" status_is 1
 check "an empty answer is not asked again" test "$(cat "$tmp/calls")" -eq 1
 
+printf 'data: {"choices": [{"delta": {"content": null, "reasoning": "hmm"}, "finish_reason": "length"}]}\n\ndata: [DONE]\n' >"$tmp/answer"
+run
+check "an answer that is all reasoning exits 1" status_is 1
+check "an answer that is all reasoning says to give more tokens" \
+  grep -q 'length limit before the review began' "$tmp/stderr"
+
 whole WHOLE-MARKER
 run
 check "an answer that is not streamed is taken too" \

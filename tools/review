@@ -423,8 +423,12 @@ ask() {
     # What came back, to show what was not understood: the answer
     # holds nothing secret.
     start=$(dd if="$tmp/response" bs=600 count=1 2>/dev/null | tr -c '[:print:]\n' ' ')
-    why="the answer from $api held no review; it began:
+    if [ "$finish" = length ]; then
+      why="the answer from $api reached its length limit before the review began; give more max-tokens"
+    else
+      why="the answer from $api held no review; it began:
 $start"
+    fi
     return 2
   fi
   return 0
