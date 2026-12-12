@@ -120,13 +120,21 @@ jobs:
             set -- "$@" -x "$x"
           done
           # A failure is reported on the issue too, with what the tool
-          # said; it never prints the key.
+          # said. It never prints the key, but an API's error message
+          # is not ours, so the key is taken out of it all the same.
           set +e
           # shellcheck disable=SC2086
           sh ../conventions/tools/review -a "$@" -h HEAD \
               -c ../conventions -s "$MAX_BYTES" -t "$MAX_TOKENS" \
               -o "$RUNNER_TEMP/review.md" $PATHS 2>"$RUNNER_TEMP/stderr"
           status=$?
+          awk 'BEGIN { k = ENVIRON["REVIEW_API_KEY"] }
+            {
+              while (k != "" && (i = index($0, k)) > 0)
+                $0 = substr($0, 1, i - 1) "[key]" substr($0, i + length(k))
+              print
+            }' "$RUNNER_TEMP/stderr" >"$RUNNER_TEMP/said"
+          mv "$RUNNER_TEMP/said" "$RUNNER_TEMP/stderr"
           cat "$RUNNER_TEMP/stderr" >&2
           if [ "$status" -ne 0 ]; then
             {
