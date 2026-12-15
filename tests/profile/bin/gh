@@ -19,6 +19,60 @@
 # distribute it for any purpose without restriction. The disclaimer
 # above applies to it too.
 #
-# Stands in for gh(1) in tests/profile.sh: records each call in $GH_LOG.
+# Stands in for gh(1) in tests/profile.sh. Each call is appended to
+# $GH_LOG. With $GH_DATA set, "gh api [-H HEADER] [--paginate] PATH
+# [--jq EXPR]" answers from $GH_DATA/PATH, with every "/" in PATH, and
+# anything from "?" on, turned into "_" and dropped: the file's
+# contents, through jq if --jq is given. PATH.404 or PATH.500 there
+# makes it fail as gh does for that status.
 
 printf '%s\n' "$*" >>"$GH_LOG"
+[ -n "${GH_DATA:-}" ] || exit 0
+
+path=
+expr=
+shift
+while [ $# -gt 0 ]
+do
+  case $1 in
+    -H|-X|-f)
+      shift
+      ;;
+
+    --paginate)
+      ;;
+
+    --jq)
+      shift
+      expr=$1
+      ;;
+
+    *)
+      path=$1
+      ;;
+  esac
+  shift
+done
+
+f=$GH_DATA/$(printf '%s\n' "${path%%\?*}" | tr '/' '_')
+if [ -f "$f.404" ]
+then
+  echo 'gh: Not Found (HTTP 404)' >&2
+  exit 1
+fi
+if [ -f "$f.500" ]
+then
+  echo 'gh: Server Error (HTTP 500)' >&2
+  exit 1
+fi
+if [ ! -f "$f" ]
+then
+  echo "gh stand-in: no $f" >&2
+  exit 1
+fi
+if [ -n "$expr" ]
+then
+  jq -r "$expr" "$f"
+else
+  cat "$f"
+fi

@@ -122,8 +122,10 @@ entry()
 {
   about=$1/$2.about
   [ -f "$about" ] || about=/dev/null
-  awk '
-    FNR == NR {
+  # Tell the files apart by name: FNR == NR would take an empty .gh
+  # file's successor for it.
+  awk -v ghfile="$1/$2.gh" '
+    FILENAME == ghfile {
       i = index($0, "\t")
       gh[substr($0, 1, i - 1)] = substr($0, i + 1)
       next

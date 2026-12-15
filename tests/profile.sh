@@ -111,5 +111,51 @@ ok $((! $?)) 'an unknown state fails'
 grep -q 'repos/example/beta' "$tmp/gh.log"
 ok $((! $?)) 'and nothing is set for it'
 
+# fetch, against a stand-in for GitHub.
+mkdir "$tmp/fetch" "$tmp/gh"
+cp "$top"/tests/profile/fetch/* "$tmp/gh"/
+GH_DATA=$tmp/gh GH_LOG=$tmp/gh.log PATH=$top/tests/profile/bin:$PATH \
+  "$profile" fetch example "$tmp/fetch"
+ok $? 'fetch'
+same 'fetch leaves out archived and private repositories, and .github' \
+  'alpha
+beta' "$(cat "$tmp/fetch/repos")"
+same 'fetch records description, homepage, topics and release' \
+  'description	Alpha with a tab
+homepage	
+topics	dns state-new
+release	v1.0' "$(cat "$tmp/fetch/alpha.gh")"
+same 'and an empty description and no release' \
+  'description	
+homepage	https://beta.example
+topics	' "$(cat "$tmp/fetch/beta.gh")"
+same 'fetch keeps an about file' 'state: working' \
+  "$(cat "$tmp/fetch/alpha.about")"
+if [ -e "$tmp/fetch/beta.about" ] || [ -e "$tmp/fetch/beta.rel" ]
+then
+  ok 1 'and leaves nothing behind for a 404'
+else
+  ok 0 'and leaves nothing behind for a 404'
+fi
+
+# Any failure but a 404 stops fetch, rather than letting an outage
+# turn a repository's entry back into its defaults.
+rm "$tmp/gh/repos_example_beta_contents_.github_about.404"
+: >"$tmp/gh/repos_example_beta_contents_.github_about.500"
+GH_DATA=$tmp/gh GH_LOG=$tmp/gh.log PATH=$top/tests/profile/bin:$PATH \
+  "$profile" fetch example "$tmp/fetch2" 2>/dev/null
+ok $((! $?)) 'fetch fails on any other error'
+
+# An empty .gh file must not swallow the about file after it.
+mkdir "$tmp/empty"
+printf 'delta\n' >"$tmp/empty/repos"
+: >"$tmp/empty/delta.gh"
+printf 'description: Delta.\nstate: working\n' >"$tmp/empty/delta.about"
+printf '<!-- repos:begin -->\n<!-- repos:end -->\n' >"$tmp/empty/page.md"
+got=$("$profile" render example "$tmp/empty" table "$tmp/empty/page.md" |
+  grep delta)
+same 'an empty .gh file' \
+  '| [delta](https://github.com/example/delta) | Delta. | Working |' "$got"
+
 echo "1..$n"
 exit $fail
