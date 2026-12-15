@@ -9,7 +9,7 @@ repository.
 
 The conventions themselves, and the tools that every repository shares:
 `tools/check-licence`, copied into each repository that runs it, and
-the review by a second model (decision 0011): `tools/review`, its two
+the review by a second model (decision 0011): `tools/review`, its three
 briefs in `review/`, the reusable workflow `.github/workflows/review.yml`
 that each repository calls, and `.github/workflows/full-review.yml`,
 the review of a whole repository, started by hand.

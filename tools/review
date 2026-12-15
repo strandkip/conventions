@@ -28,6 +28,7 @@
 #               [-o output] [-s max-bytes] [-t max-tokens] [-u base-url]
 #               [-w wait]
 #        review -a [-x exclude]... [options] [path ...]
+#        review -R review -A answers [options]
 #
 # With -a, it reviews the repository as it stands at head instead of a
 # change: every text file under the paths given (all of them if none),
@@ -35,6 +36,15 @@
 # a shell pattern given with -x. The brief is review/brief-tree.md, and
 # the files left out for want of room are named at the end of the
 # review, so that they can go in a review of their own.
+#
+# With -R and -A, it checks the answers to a review instead (decision
+# 0012): the model is sent its review, from the file given with -R,
+# and the author's answers, from the file given with -A, with the
+# change as it now stands, and asked, under review/brief-check.md,
+# whether each finding has been settled. The output ends with a line
+# "**Consensus:** yes" or "**Consensus:** no", for the workflow to act
+# on; it is yes only if the model says so and no row is disputed, not
+# fixed or new.
 #
 # Run it at the top of the repository under review. The model is sent
 # the brief in review/brief.md as its instructions, then, as far as
@@ -64,6 +74,8 @@ model=lumo-max
 out=
 all=
 excl=
+first=
+answers=
 max=200000
 maxtokens=8000
 wait=60
@@ -74,6 +86,7 @@ usage() {
   echo "              [-o output] [-s max-bytes] [-t max-tokens] [-u base-url]" >&2
   echo "              [-w wait]" >&2
   echo "       review -a [-x exclude]... [options] [path ...]" >&2
+  echo "       review -R review -A answers [options]" >&2
   exit 2
 }
 
@@ -82,9 +95,13 @@ die() {
   exit "${2:-2}"
 }
 
-while getopts ab:c:h:m:o:s:t:u:w:x: opt
+while getopts A:ab:c:h:m:o:R:s:t:u:w:x: opt
 do
   case $opt in
+    A)
+      answers=$OPTARG
+      ;;
+
     a)
       all=1
       ;;
@@ -108,6 +125,10 @@ do
 
     o)
       out=$OPTARG
+      ;;
+
+    R)
+      first=$OPTARG
       ;;
 
     s)
@@ -137,6 +158,11 @@ do
   esac
 done
 shift $((OPTIND - 1))
+if [ -n "$first$answers" ]; then
+  [ -n "$first" ] && [ -n "$answers" ] && [ -z "$all" ] || usage
+  [ -s "$first" ] || die "no review to check: $first"
+  [ -s "$answers" ] || die "no answers to check: $answers"
+fi
 if [ -z "$all" ]; then
   [ $# -eq 0 ] || usage
   [ -z "$excl" ] || usage
@@ -181,6 +207,7 @@ esac
 
 brief=review/brief.md
 [ -n "$all" ] && brief=review/brief-tree.md
+[ -n "$first" ] && brief=review/brief-check.md
 for f in CONVENTIONS.md decisions/README.md "$brief"
 do
   [ -f "$conv/$f" ] || die "not found: $conv/$f"
@@ -269,7 +296,28 @@ fi
     section "The pull request's title and description, by its author"
     printf '%s\n\n%s\n' "${PR_TITLE:-}" "${PR_BODY:-}"
   fi
+  if [ -n "$first" ]; then
+    section "Your review"
+    cat "$first"
+    section "The author's answers"
+    cat "$answers"
+  fi
 } >"$tmp/context"
+
+# What changed since the review, which names the commits it saw.
+since=
+if [ -n "$first" ]; then
+  seen=$(sed -n 's/.*automated review of [0-9a-f]*\.\.\.\([0-9a-f]*\) .*/\1/p' \
+    "$first" | head -n 1)
+  if [ -n "$seen" ] &&
+    git rev-parse --verify -q "$seen^{commit}" >/dev/null &&
+    [ "$(git rev-parse "$seen^{commit}")" != "$(git rev-parse "$head^{commit}")" ]
+  then
+    git diff --no-color --no-ext-diff --no-renames --unified=10 \
+      "$seen" "$head" -- >"$tmp/since" || exit 2
+    [ -s "$tmp/since" ] && since=$seen
+  fi
+fi
 
 left=$((max - $(size "$tmp/context")))
 [ "$left" -gt 1000 ] ||
@@ -303,6 +351,24 @@ if [ -n "$all" ]; then
       awk '{ printf "%s`%s`", (NR > 1 ? ", " : ""), $0 }' "$tmp/left-out")."
   fi
 else
+  if [ -n "$since" ]; then
+    ssize=$(size "$tmp/since")
+    {
+      section "What changed since your review, $since..$head"
+      if [ "$ssize" -le "$left" ]; then
+        cat "$tmp/since"
+      else
+        clip "$tmp/since" "$left"
+        printf '\n[Cut here: it is %s bytes, and the budget had room for %s.]\n' \
+          "$ssize" "$left"
+      fi
+    } >>"$tmp/context"
+    if [ "$ssize" -gt "$left" ]; then
+      left=0
+    else
+      left=$((left - ssize))
+    fi
+  fi
   dsize=$(size "$tmp/diff")
   {
     section "The diff, $base...$head"
@@ -464,18 +530,44 @@ h=$(git rev-parse --short "$head^{commit}")
 if [ -n "$all" ]; then
   title="Whole-repository review by $model"
   what="$h${1:+ (${*})}"
+elif [ -n "$first" ]; then
+  title="Second look by $model"
+  what="$(git rev-parse --short "$base^{commit}")...$h"
 else
   title="Review by $model"
   what="$(git rev-parse --short "$base^{commit}")...$h"
 fi
 
+# A check's verdict: the model's own last word, unless a row of its
+# table says otherwise. Anything unclear is no consensus.
+consensus=
+if [ -n "$first" ]; then
+  consensus=no
+  if grep -Eiq '^[*_ ]*consensus:[*_ ]*yes[*_. ]*$' "$tmp/review" &&
+    ! grep -Eiq '^ *\|[^|]*\|[*_ ]*(disputed|not fixed|new)[*_ ]*\|' \
+      "$tmp/review"; then
+    consensus=yes
+  fi
+  grep -Eiv '^[*_ ]*consensus:' "$tmp/review" >"$tmp/body"
+  mv "$tmp/body" "$tmp/review"
+fi
+
 {
   printf '## %s\n\n' "$title"
   cat "$tmp/review"
+  if [ -n "$consensus" ]; then
+    printf '\n\n**Consensus:** %s\n' "$consensus"
+  fi
   printf '\n\n---\n\n'
-  printf '_An automated review of %s by %s, through the review workflow in [strandkip/conventions](https://github.com/strandkip/conventions). ' \
-    "$what" "$model"
-  printf 'It is advice, not a verdict: each finding is checked against the code before anything changes. '
+  if [ -n "$first" ]; then
+    printf '_An automated check, by %s, of the answers to its review of %s, through the review workflow in [strandkip/conventions](https://github.com/strandkip/conventions). ' \
+      "$model" "$what"
+    printf 'Consensus means that neither model found anything still standing among the first review'"'"'s findings, not that the change is right. '
+  else
+    printf '_An automated review of %s by %s, through the review workflow in [strandkip/conventions](https://github.com/strandkip/conventions). ' \
+      "$what" "$model"
+    printf 'It is advice, not a verdict: each finding is checked against the code before anything changes. '
+  fi
   printf '%s tokens in, %s out.' "$tin" "$tout"
   if [ -n "$notes" ]; then
     printf ' %s' "$notes"

@@ -10,6 +10,8 @@ another.
 - [brief.md](brief.md): the reviewer's instructions.
 - [brief-tree.md](brief-tree.md): the instructions for a review of a
   whole repository.
+- [brief-check.md](brief-check.md): the instructions for checking the
+  answers to a review ([0012](../decisions/0012-a-second-look-at-the-answers.md)).
 - [../tools/review](../tools/review): builds the request, asks the
   model, and writes the review as Markdown. It runs anywhere with git,
   jq and curl.
@@ -31,7 +33,6 @@ on:
 
 jobs:
   review:
-    if: github.event.action != 'labeled' || github.event.label.name == 'review'
     uses: strandkip/conventions/.github/workflows/review.yml@main
     permissions:
       contents: read
@@ -43,7 +44,35 @@ jobs:
 A pull request is reviewed once, when it is opened or marked ready.
 Pushes do not ask again, so that a long series of fixes costs one
 review. To ask again, add the label `review`; the workflow takes it off
-once it has posted, ready for next time.
+once it has posted, ready for next time. The workflow decides which
+labels it acts on, so the caller passes them all on.
+
+Repositories that called it before 15 December 2026 have an `if:` line
+under `review:` that passes on only `review`. It still works, but
+leaves out `answered`; take the line out.
+
+## Checking the answers
+
+Once every finding has been answered by number, in comments on the
+pull request, add the label `answered`
+([0012](../decisions/0012-a-second-look-at-the-answers.md)). The model
+is sent its review, the answers, what changed since the review, and
+the pull request as it now stands, and asked to check each answer
+against the code: **agreed**, **not fixed** or **disputed**, with a
+grade (concern, risk or unsafe) for any that is not agreed, and any
+new problem a fix brought. It posts a "Second look" with a table, and
+labels the pull request `consensus` or `no-consensus`.
+
+The answers are the comments after the workflow's last review by
+people with write access to the repository; anyone else's are left
+out. There is one round: the author does not answer the second look.
+Where there is no consensus, the disputed rows are what the maintainer
+reads. Consensus means that neither model found anything still
+standing among the review's findings; it is not proof that the change
+is right.
+
+Adding `answered` again, after more fixes, asks again. The label comes
+off once the check has posted, and the earlier verdict with it.
 
 Drafts and pull requests from forks are not reviewed.
 
@@ -65,7 +94,9 @@ reviews fail and nothing else does.
 `tools/review` sends at most 200,000 bytes, about 50,000 tokens, and
 lets the model write at most 8,000 tokens. At Lumo Max's prices in
 December 2026 ($1.50 a million tokens in, $5 out), that is at most
-about 12 cents, and a small change costs a few cents.
+about 12 cents, and a small change costs a few cents. A check of the
+answers is bounded the same way, and costs about as much as the review
+it checks.
 
 ## When the API fails
 
