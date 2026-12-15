@@ -19,15 +19,19 @@
 # above applies to it too.
 
 # The answers to the last review the workflow posted: the comments after
-# it by people with write access to the repository, each headed with
-# who and when. Anyone else's comments, and bots', are left out: on a
-# public repository, anyone can comment. Used by
-# .github/workflows/review.yml (decision 0012).
+# it by the pull request's author, given as $author, or by people with
+# write access to the repository, each headed with who and when. Anyone
+# else's comments, and bots', are left out: on a public repository,
+# anyone can comment. Used by .github/workflows/review.yml (decision
+# 0012).
+#
+# The author is named because GitHub's own token sees an organisation
+# member whose membership is private as a CONTRIBUTOR, not a MEMBER.
 (map(.user.login == "github-actions[bot]" and
   (.body | startswith("## Review by "))) | rindex(true)) as $i
 | if $i == null then empty else
     .[$i + 1:][]
-    | select(.user.type != "Bot" and
-        (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")))
+    | select(.user.type != "Bot" and (.user.login == $author or
+        (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))))
     | "### From \(.user.login), \(.created_at)\n\n\(.body)\n"
   end
