@@ -5,7 +5,10 @@ write it, against [CONVENTIONS.md](../CONVENTIONS.md) and the
 repository's `AGENTS.md`
 ([0011](../decisions/0011-review-by-a-second-model.md)). The model is
 Lumo Max, through Proton's Lumo API, unless a repository asks for
-another.
+another. The model can fetch nothing itself: it sees only what
+`tools/review` sends, which is the diff, the changed files, and any
+workflow that a changed workflow calls, in the repository itself or in
+strandkip/conventions.
 
 - [brief.md](brief.md): the reviewer's instructions.
 - [brief-tree.md](brief-tree.md): the instructions for a review of a
@@ -57,7 +60,8 @@ Once every finding has been answered by number, in comments on the
 pull request, add the label `answered`
 ([0012](../decisions/0012-a-second-look-at-the-answers.md)). The model
 is sent its review, the answers, what changed since the review, and
-the pull request as it now stands, and asked to check each answer
+the pull request as it now stands (with any workflow it calls, as in a
+review), and asked to check each answer
 against the code: **agreed**, **not fixed** or **disputed**, with a
 grade (concern, risk or unsafe) for any that is not agreed, and any
 new problem a fix brought. It posts a "Second look" with a table, and

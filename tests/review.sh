@@ -363,6 +363,63 @@ check "nothing to review exits 0" status_is 0
 check "nothing to review writes nothing" test ! -f "$tmp/out"
 check "nothing to review asks nothing" test ! -f "$tmp/args"
 
+# Workflows that a changed workflow calls, on a branch of their own.
+git checkout -q -b calls
+mkdir -p .github/workflows
+printf 'name: local\n# LOCAL-WF-MARKER\n' >.github/workflows/local.yml
+printf 'OUTSIDE-MARKER\n' >outside.yml
+git add .github outside.yml && git commit -q -m local
+callbase=$(git rev-parse HEAD)
+cat >.github/workflows/caller.yml <<'EOF'
+jobs:
+  a:
+    uses: strandkip/conventions/.github/workflows/review.yml@main
+  b:
+    uses: "./.github/workflows/local.yml"
+  c:
+    - uses: actions/checkout@v4
+  d:
+    uses: ./outside.yml
+  e:
+    uses: strandkip/conventions/.github/workflows/../../tools/review@main
+EOF
+git add .github && git commit -q -m caller
+git checkout -q -
+answer "unused"
+run -b "$callbase" -h calls
+check "a change that calls workflows gives a review" status_is 0
+check "a called workflow in strandkip/conventions is sent" \
+  jq -e '.messages[1].content | contains("github.event.label.name == '"'review'"'")' "$tmp/request"
+check "it says where it came from and how it was called" \
+  jq -e '.messages[1].content | contains("which this change calls as strandkip/conventions/.github/workflows/review.yml@main")' "$tmp/request"
+check "a called workflow in the repository is sent" \
+  jq -e '.messages[1].content | contains("LOCAL-WF-MARKER")' "$tmp/request"
+check "nothing outside .github/workflows is sent as called" \
+  jq -e '.messages[1].content | contains("OUTSIDE-MARKER") | not' "$tmp/request"
+check "a called path with .. is not followed" \
+  jq -e '.messages[1].content | contains("has a character it cannot have") | not' "$tmp/request"
+ctx=$(cat "$top/CONVENTIONS.md" "$top/decisions/README.md" AGENTS.md | wc -c)
+dsz=$(git diff --unified=10 "$callbase...calls" | wc -c)
+run -b "$callbase" -h calls -s $((ctx + dsz + 2000))
+check "a called workflow too big for the budget is not sent" \
+  jq -e '.messages[1].content | contains("github.event.label.name == '"'review'"'") | not' "$tmp/request"
+check "a smaller one still is" \
+  jq -e '.messages[1].content | contains("LOCAL-WF-MARKER")' "$tmp/request"
+check "the review says one was left out" \
+  grep -q '1 workflow(s) that the change calls did not fit' "$tmp/out"
+mkdir -p "$tmp/conv2/decisions" "$tmp/conv2/review"
+cp "$top/CONVENTIONS.md" "$tmp/conv2/"
+cp "$top/decisions/README.md" "$tmp/conv2/decisions/"
+cp "$top/review/brief.md" "$tmp/conv2/review/"
+run -b "$callbase" -h calls -c "$tmp/conv2"
+check "a called workflow missing from the conventions copy is skipped" status_is 0
+check "and nothing is sent for it" \
+  jq -e '.messages[1].content | contains("which this change calls as strandkip") | not' "$tmp/request"
+run -h calls
+check "a called workflow that the change adds is sent whole, not as called" \
+  jq -e '.messages[1].content | contains("The whole of .github/workflows/local.yml") and (contains("local.yml, at calls, which") | not)' "$tmp/request"
+check "the branch's own workflows are gone from the main line" test ! -d .github
+
 # The whole tree, with -a.
 mkdir sub
 echo 'SUB-A-MARKER' >sub/a.txt
