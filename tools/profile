@@ -1,0 +1,423 @@
+#!/bin/sh
+#
+# Copyright (c) 2026 Joe Abley
+#
+# Permission to use, copy, modify, and distribute this software for any
+# purpose with or without fee is hereby granted, provided that the above
+# copyright notice and this permission notice appear in all copies.
+#
+# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+# WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+# MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+# ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+# WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+# ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+# OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+#
+# Where any part of this software is not protected by copyright, the
+# author claims no rights in it, and anyone may use, copy, modify and
+# distribute it for any purpose without restriction. The disclaimer
+# above applies to it too.
+#
+# profile: keep each repository's description and topics, and the
+# organisation's profile pages, in step with a file in each repository
+# (decision 0013). strandkip/.github runs it each night, from main.
+#
+# usage: profile fetch ORG DIR
+#        profile sync ORG DIR
+#        profile missing DIR
+#        profile render ORG DIR table|agents FILE
+#
+# fetch lists ORG's public repositories that are not archived, with
+# gh(1), into DIR: DIR/repos, one name per line, and for each NAME,
+# NAME.gh ("key<TAB>value" lines: description, homepage, topics,
+# release) and, if the repository has one on its default branch,
+# NAME.about, its .github/about file.
+#
+# sync sets each repository's description, homepage and state topic
+# from its .github/about where they differ. It needs a token that may
+# administer the repositories.
+#
+# missing prints the names of repositories that have no .github/about.
+#
+# render prints FILE with the lines between "<!-- repos:begin -->" and
+# "<!-- repos:end -->" replaced: a Markdown table for "table", or a
+# list for agents for "agents".
+#
+# .github/about is lines of "key: value"; "#" starts a comment:
+#
+#   description: one line, shown on GitHub and in the table
+#   state:       planning, new, testing, working or live; becomes the
+#                topic state-STATE, and any other state- topic goes
+#   note:        free text shown after the state
+#   homepage:    a URL, shown on GitHub; a live repository's state
+#                links it
+#   agents:      what it is, for the guide for agents; may repeat, and
+#                the lines are joined; default the description
+#   rank:        where it goes in the lists, smallest first; default
+#                1000, then by name
+#   hide:        "yes" leaves the repository out of the lists
+#
+# Exits 0 on success, 1 on failure, 2 on usage errors.
+
+set -u
+
+usage()
+{
+  echo 'usage: profile fetch ORG DIR' >&2
+  echo '       profile sync ORG DIR' >&2
+  echo '       profile missing DIR' >&2
+  echo '       profile render ORG DIR table|agents FILE' >&2
+  exit 2
+}
+
+# get PATH OUT: fetch PATH with gh api into OUT. Returns 0, or 1 for
+# a 404; any other failure ends the program, so that a passing outage
+# cannot turn an entry back into its defaults.
+get()
+{
+  if gh api -H 'Accept: application/vnd.github.raw' "$1" >"$2" 2>"$2.err"
+  then
+    rm -f "${2:?}.err"
+    return 0
+  fi
+  if grep -q 'HTTP 404' "$2.err"
+  then
+    rm -f "${2:?}" "${2:?}.err"
+    return 1
+  fi
+  cat "$2.err" >&2
+  exit 1
+}
+
+fetch()
+{
+  org=$1
+  dir=$2
+  mkdir -p "$dir" || exit 1
+  gh api --paginate "orgs/$org/repos?type=public&per_page=100" \
+    --jq '.[] | select(.private == false and .archived == false and .name != ".github") | .name' \
+    >"$dir/repos" || exit 1
+  while read -r name
+  do
+    gh api "repos/$org/$name" --jq '
+      "description\t" + ((.description // "") | gsub("[\t\n]"; " ")),
+      "homepage\t" + (.homepage // ""),
+      "topics\t" + (.topics | join(" "))' >"$dir/$name.gh" || exit 1
+    if get "repos/$org/$name/releases/latest" "$dir/$name.rel"
+    then
+      printf 'release\t%s\n' "$(jq -r .tag_name "$dir/$name.rel")" \
+        >>"$dir/$name.gh"
+      rm -f "${dir:?}/${name:?}.rel"
+    fi
+    get "repos/$org/$name/contents/.github/about" "$dir/$name.about" ||
+      :
+  done <"$dir/repos"
+}
+
+# entry DIR NAME: print one "key<TAB>value" line each for rank, hide,
+# description, state, note, homepage, agents, release and topics,
+# from NAME.about where it says, and otherwise from GitHub.
+entry()
+{
+  about=$1/$2.about
+  [ -f "$about" ] || about=/dev/null
+  awk '
+    FNR == NR {
+      i = index($0, "\t")
+      gh[substr($0, 1, i - 1)] = substr($0, i + 1)
+      next
+    }
+
+    /^[ \t]*#/ || /^[ \t]*$/ {
+      next
+    }
+
+    {
+      i = index($0, ":")
+      if (i == 0)
+        next
+      k = substr($0, 1, i - 1)
+      v = substr($0, i + 1)
+      gsub(/\t/, " ", v)
+      sub(/^[ \t]+/, "", v)
+      sub(/[ \t]+$/, "", v)
+      if (k == "agents")
+        a["agents"] = ("agents" in a) ? a["agents"] " " v : v
+      else
+        a[k] = v
+    }
+
+    END {
+      state = ""
+      n = split(gh["topics"], t, " ")
+      for (i = 1; i <= n; i++)
+        if (t[i] ~ /^state-/)
+          state = substr(t[i], 7)
+      if ("state" in a)
+        state = a["state"]
+      desc = ("description" in a) ? a["description"] : gh["description"]
+      home = ("homepage" in a) ? a["homepage"] : gh["homepage"]
+      rank = a["rank"]
+      if (rank !~ /^[0-9]+$/)
+        rank = 1000
+      printf "rank\t%s\n", rank
+      printf "hide\t%s\n", (a["hide"] == "yes") ? "yes" : "no"
+      printf "description\t%s\n", desc
+      printf "state\t%s\n", state
+      printf "note\t%s\n", a["note"]
+      printf "homepage\t%s\n", home
+      printf "agents\t%s\n", ("agents" in a) ? a["agents"] : desc
+      printf "release\t%s\n", gh["release"]
+      printf "topics\t%s\n", gh["topics"]
+    }
+  ' "$1/$2.gh" "$about"
+}
+
+# val FILE KEY: the value of KEY in FILE's "key<TAB>value" lines; the
+# last wins.
+val()
+{
+  awk -v k="$2" '
+    index($0, k "\t") == 1 {
+      v = substr($0, length(k) + 2)
+    }
+
+    END {
+      print v
+    }
+  ' "$1"
+}
+
+# words: the words on standard input, sorted, one space between.
+words()
+{
+  tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' ' | sed 's/ $//'
+}
+
+sync()
+{
+  org=$1
+  dir=$2
+  status=0
+  while read -r name
+  do
+    [ -f "$dir/$name.about" ] || continue
+    e=$dir/$name.entry
+    entry "$dir" "$name" >"$e" || exit 1
+    desc=$(val "$e" description)
+    home=$(val "$e" homepage)
+    state=$(val "$e" state)
+    case $state in
+      planning|new|testing|working|live)
+        ;;
+
+      *)
+        echo "profile: $name: unknown state \"$state\"" >&2
+        status=1
+        continue
+        ;;
+    esac
+    if [ "$desc" != "$(val "$dir/$name.gh" description)" ] ||
+      [ "$home" != "$(val "$dir/$name.gh" homepage)" ]
+    then
+      echo "profile: $name: setting description and homepage"
+      gh api -X PATCH "repos/$org/$name" -f description="$desc" \
+        -f homepage="$home" >/dev/null || status=1
+    fi
+    old=$(val "$dir/$name.gh" topics | words)
+    new=$({ val "$dir/$name.gh" topics | tr ' ' '\n' | grep -v '^state-';
+      echo "state-$state"; } | words)
+    if [ "$new" != "$old" ]
+    then
+      echo "profile: $name: setting topics to $new"
+      set --
+      for t in $new
+      do
+        set -- "$@" -f "names[]=$t"
+      done
+      gh api -X PUT "repos/$org/$name/topics" "$@" >/dev/null ||
+        status=1
+    fi
+  done <"$dir/repos"
+  return $status
+}
+
+missing()
+{
+  while read -r name
+  do
+    [ -f "$1/$name.about" ] || echo "$name"
+  done <"$1/repos"
+}
+
+# phrase STATE RELEASE NOTE HOMEPAGE: the state as people read it.
+phrase()
+{
+  case $1 in
+    planning)
+      s='Planning; no code yet'
+      ;;
+
+    new)
+      s='New'
+      ;;
+
+    testing)
+      s='Under test'
+      ;;
+
+    working)
+      s='Working'
+      ;;
+
+    live)
+      s='Live'
+      [ -n "$4" ] && s="Live at $4"
+      ;;
+
+    *)
+      s=''
+      ;;
+  esac
+  [ -n "$2" ] && s="${s:+$s; }latest release $2"
+  [ -n "$3" ] && s="${s:+$s. }$3"
+  printf '%s\n' "$s"
+}
+
+render()
+{
+  org=$1
+  dir=$2
+  kind=$3
+  file=$4
+  [ -f "$dir/repos" ] || { echo "profile: no $dir/repos" >&2; exit 1; }
+  if ! grep -q '^<!-- repos:begin -->$' "$file" ||
+    ! grep -q '^<!-- repos:end -->$' "$file"
+  then
+    echo "profile: $file lacks the repos markers" >&2
+    exit 1
+  fi
+
+  gen=$dir/gen.$kind
+  : >"$gen.sort"
+  while read -r name
+  do
+    entry "$dir" "$name" >"$dir/$name.entry" || exit 1
+    [ "$(val "$dir/$name.entry" hide)" = yes ] ||
+      printf '%s\t%s\n' "$(val "$dir/$name.entry" rank)" "$name" \
+        >>"$gen.sort"
+  done <"$dir/repos"
+
+  if [ "$kind" = table ]
+  then
+    printf '%s\n' '| Repository | What it does | State |' '|---|---|---|'
+  fi >"$gen"
+  sort -t '	' -k1,1n -k2,2 "$gen.sort" | while IFS='	' read -r _ name
+  do
+    e=$dir/$name.entry
+    state=$(phrase "$(val "$e" state)" "$(val "$e" release)" \
+      "$(val "$e" note)" "$(val "$e" homepage)")
+    if [ "$kind" = table ]
+    then
+      printf '%s\n%s\n' "$(val "$e" description)" "$state" |
+        awk -v name="$name" -v url="https://github.com/$org/$name" '
+          {
+            gsub(/\|/, "\\|")
+            c[NR] = $0
+          }
+
+          END {
+            printf "| [%s](%s) | %s | %s |\n", name, url, c[1], c[2]
+          }
+        '
+    else
+      s=$(val "$e" agents)
+      case $s in
+        *[.!?])
+          ;;
+
+        *)
+          s="$s."
+          ;;
+      esac
+      case $state in
+        '')
+          ;;
+
+        *[.!?])
+          s="$s State: $state"
+          ;;
+
+        *)
+          s="$s State: $state."
+          ;;
+      esac
+      printf '%s\n' "$s" | awk -v name="$name" '
+        {
+          n = split($0, w, " ")
+          line = "- **" name "**:"
+          for (i = 1; i <= n; i++) {
+            if (length(line) + 1 + length(w[i]) > 72 && line != " ") {
+              print line
+              line = " "
+            }
+            line = line " " w[i]
+          }
+          print line
+        }
+      '
+      printf '  https://github.com/%s/%s\n' "$org" "$name"
+    fi
+  done >>"$gen"
+
+  awk -v gen="$gen" '
+    $0 == "<!-- repos:begin -->" {
+      print
+      while ((getline line <gen) > 0)
+        print line
+      skip = 1
+      next
+    }
+
+    $0 == "<!-- repos:end -->" {
+      skip = 0
+    }
+
+    !skip {
+      print
+    }
+  ' "$file"
+}
+
+[ $# -ge 1 ] || usage
+cmd=$1
+shift
+case $cmd in
+  fetch|sync)
+    [ $# -eq 2 ] || usage
+    "$cmd" "$@"
+    ;;
+
+  missing)
+    [ $# -eq 1 ] || usage
+    missing "$@"
+    ;;
+
+  render)
+    [ $# -eq 4 ] || usage
+    case $3 in
+      table|agents)
+        ;;
+
+      *)
+        usage
+        ;;
+    esac
+    render "$@"
+    ;;
+
+  *)
+    usage
+    ;;
+esac

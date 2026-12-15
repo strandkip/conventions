@@ -25,6 +25,7 @@ SH = sh
 
 test:
 	$(SH) tests/review.sh
+	$(SH) tests/profile.sh
 	$(SH) tests/check-licence.sh
 	$(SH) tools/check-licence .
 

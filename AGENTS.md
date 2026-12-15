@@ -8,8 +8,10 @@ repository.
 ## What it is for
 
 The conventions themselves, and the tools that every repository shares:
-`tools/check-licence`, copied into each repository that runs it, and
-the review by a second model (decision 0011): `tools/review`, its three
+`tools/check-licence`, copied into each repository that runs it;
+`tools/profile`, which strandkip/.github runs each night to copy each
+repository's `.github/about` out (decision 0013); and the review by a
+second model (decision 0011): `tools/review`, its three
 briefs in `review/`, the reusable workflow `.github/workflows/review.yml`
 that each repository calls, and `.github/workflows/full-review.yml`,
 the review of a whole repository, started by hand.
