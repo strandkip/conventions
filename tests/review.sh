@@ -623,5 +623,34 @@ check "a review not yet answered is still found" grep -q '^R$' "$tmp/picked"
 echo '[]' >"$tmp/comments.json"
 check "no comments at all is no error" jq -r --arg author pr-author -f "$top/review/answers.jq" "$tmp/comments.json"
 
+# review/comments.sh, against a stand-in for gh that serves $TOTAL
+# comments numbered from 0, a hundred to a page.
+cat >"$tmp/bin/gh" <<'STUB'
+#!/bin/sh
+p=${2##*page=}
+s=$(((p - 1) * 100))
+r=$((TOTAL - s))
+[ "$r" -lt 0 ] && r=0
+[ "$r" -gt 100 ] && r=100
+jq -n --argjson r "$r" --argjson s "$s" '[range($r) | {n: (. + $s)}]'
+STUB
+chmod +x "$tmp/bin/gh"
+# pages TOTAL: fetch them; true if all came, in order.
+pages() {
+  TOTAL=$1 ${SH:-sh} "$top/review/comments.sh" o/r 1 "$tmp/all.json" \
+    2>"$tmp/stderr" &&
+    jq -e --argjson t "$1" '[.[].n] == [range($t)]' "$tmp/all.json"
+}
+check "no comments is an empty list" pages 0
+check "one page of comments" pages 99
+check "a full page and an empty one" pages 100
+check "ten pages and more stay in order" pages 1050
+check "exactly 2000 comments are taken" pages 2000
+# shellcheck disable=SC2016
+check "more than 2000 are refused" sh -c '! TOTAL=2001 ${SH:-sh} "$1" o/r 1 "$2" 2>"$3"' _ \
+  "$top/review/comments.sh" "$tmp/all.json" "$tmp/stderr"
+check "and say why" grep -q 'more than 2000' "$tmp/stderr"
+rm "$tmp/bin/gh"
+
 echo "1..$n"
 [ "$failed" -eq 0 ]

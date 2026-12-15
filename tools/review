@@ -33,7 +33,8 @@
 # With -a, it reviews the repository as it stands at head instead of a
 # change: every text file under the paths given (all of them if none),
 # in path order, as far as max-bytes allows, less any whose path matches
-# a shell pattern given with -x. The brief is review/brief-tree.md, and
+# a shell pattern given with -x, and less empty files, which have
+# nothing to review. The brief is review/brief-tree.md, and
 # the files left out for want of room are named at the end of the
 # review, so that they can go in a review of their own.
 #

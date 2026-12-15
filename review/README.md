@@ -81,9 +81,9 @@ a new review asked for with `review` has not yet been posted,
 `answered` is turned away with a note: answer the new review first.
 A pull request with more than 2,000 comments is not checked.
 
+[comments.sh](comments.sh) fetches the pull request's comments, and
 [review.jq](review.jq) and [answers.jq](answers.jq) pick the review
-and its answers out of the pull request's comments; `tests/review.sh`
-tests them.
+and its answers out of them; `tests/review.sh` tests all three.
 
 Drafts and pull requests from forks are not reviewed.
 
