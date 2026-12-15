@@ -23,3 +23,4 @@ was recorded, the decision, and the reason.
 | [0009](0009-no-gnu-extensions.md) | No GNU extensions, in utilities, make or awk | Accepted |
 | [0010](0010-no-claim-where-no-copyright.md) | Every `LICENCE` disclaims any claim where no copyright subsists | Proposed |
 | [0011](0011-review-by-a-second-model.md) | Every pull request is reviewed by a second model, and its findings checked | Proposed |
+| [0012](0012-a-second-look-at-the-answers.md) | The reviewer checks the answers to its review, once, for consensus | Proposed |

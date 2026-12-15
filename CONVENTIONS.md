@@ -115,6 +115,11 @@ it says otherwise; private material lives in strandkip/private.
   number: confirmed and fixed, with a test; wrong, and why; or left for
   an issue.
 - To ask for another review after changes, add the label `review`.
+- ([0012](decisions/0012-a-second-look-at-the-answers.md)) Once every
+  finding is answered, add the label `answered`: the reviewer checks
+  the answers against the code, once, and the pull request is labelled
+  `consensus` or `no-consensus`. Where there is no consensus, the
+  maintainer reads the rows still disputed before merging.
 
 ## Writing
 

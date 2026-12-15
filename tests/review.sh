@@ -425,5 +425,142 @@ REVIEW_API_KEY=$key ${SH:-sh} "$review" -a -b "$base" -c "$top" \
   -o "$tmp/out" >/dev/null 2>&1
 check "-b with -a is refused" test $? -eq 2
 
+# Checking the answers to a review (decision 0012). The review saw the
+# repository as it is now; a fix follows it.
+reviewed=$(git rev-parse --short HEAD)
+# shellcheck disable=SC2016
+printf '## Review by lumo-max\n\n1. **bug** at `script:3`: FIRST-MARKER\n\n---\n\n_An automated review of %s...%s by lumo-max._\n' \
+  "$(git rev-parse --short "$base")" "$reviewed" >"$tmp/first"
+printf '1. Fixed: ANSWER-MARKER\n' >"$tmp/answers"
+printf '#!/bin/sh\necho one\necho FIX-MARKER\n' >script
+git add script && git commit -q -m fix
+
+# shellcheck disable=SC2016
+table='| # | Verdict | Grade | Why |
+| --- | --- | --- | --- |
+| 1 | agreed | | `script:3` is right now. |'
+answer "$table
+
+Consensus: yes"
+run -R "$tmp/first" -A "$tmp/answers"
+check "a check exits 0" status_is 0
+check "a check is headed as a second look" \
+  grep -q '^## Second look by lumo-max$' "$tmp/out"
+check "a check uses its own brief" \
+  jq -e '.messages[0].content | contains("monitoring pilot")' "$tmp/request"
+check "a check sends the review" \
+  jq -e '.messages[1].content | contains("FIRST-MARKER")' "$tmp/request"
+check "a check sends the answers" \
+  jq -e '.messages[1].content | contains("ANSWER-MARKER")' "$tmp/request"
+# shellcheck disable=SC2016
+check "a check sends what changed since the review" \
+  jq -e --arg h "What changed since your review, $reviewed..HEAD" \
+  '.messages[1].content | contains($h) and contains("+echo FIX-MARKER")' "$tmp/request"
+# shellcheck disable=SC2016
+check "a check sends the whole diff too" \
+  jq -e --arg h "The diff, $base...HEAD" '.messages[1].content | contains($h)' \
+  "$tmp/request"
+check "agreement on every row is consensus" \
+  grep -qx '\*\*Consensus:\*\* yes' "$tmp/out"
+check "the model's own consensus line is not repeated" \
+  test "$(grep -ci 'consensus: *yes' "$tmp/out")" -eq 0
+check "a check says what consensus does not mean" \
+  grep -q 'not that the change is right' "$tmp/out"
+
+answer "$table
+| 2 | **disputed** | risk | Still wrong. |
+
+Consensus: yes"
+run -R "$tmp/first" -A "$tmp/answers"
+check "a disputed row is no consensus, whatever the last line says" \
+  grep -qx '\*\*Consensus:\*\* no' "$tmp/out"
+answer "$table
+| 2 | not fixed | risk | The test passes without it. |
+
+Consensus: yes"
+run -R "$tmp/first" -A "$tmp/answers"
+check "a row not fixed is no consensus" grep -qx '\*\*Consensus:\*\* no' "$tmp/out"
+answer "$table
+| 3 | new | unsafe | The fix broke something. |
+
+Consensus: yes"
+run -R "$tmp/first" -A "$tmp/answers"
+check "a new finding is no consensus" grep -qx '\*\*Consensus:\*\* no' "$tmp/out"
+answer "$table"
+run -R "$tmp/first" -A "$tmp/answers"
+check "no consensus line is no consensus" grep -qx '\*\*Consensus:\*\* no' "$tmp/out"
+answer "$table
+
+**Consensus: no**"
+run -R "$tmp/first" -A "$tmp/answers"
+check "the model saying no is no consensus" grep -qx '\*\*Consensus:\*\* no' "$tmp/out"
+
+answer "$table
+
+Consensus: yes"
+run -R "$tmp/first"
+check "-R without -A is refused" status_is 2
+run -A "$tmp/answers"
+check "-A without -R is refused" status_is 2
+: >"$tmp/empty"
+run -R "$tmp/first" -A "$tmp/empty"
+check "empty answers are refused" status_is 2
+run -a -R "$tmp/first" -A "$tmp/answers"
+check "-a with -R is refused" status_is 2
+sed 's/automated review of/review of/' "$tmp/first" >"$tmp/first2"
+run -R "$tmp/first2" -A "$tmp/answers"
+check "a review that names no commits is still checked" status_is 0
+check "without its commits, nothing is sent as changed since" \
+  jq -e '.messages[1].content | contains("What changed since") | not' "$tmp/request"
+
+# Picking the review and its answers out of a pull request's comments,
+# as review.yml does, with review/review.jq and review/answers.jq.
+bot='"user": {"login": "github-actions[bot]", "type": "Bot"}, "author_association": "NONE"'
+joe='"user": {"login": "maint", "type": "User"}, "author_association": "MEMBER"'
+cat >"$tmp/comments.json" <<JSON
+[{$joe, "created_at": "t0", "body": "EARLY-MARKER"},
+ {$bot, "created_at": "t1", "body": "## Review by lumo-max\n\nOLD-REVIEW"},
+ {$joe, "created_at": "t2", "body": "OLD-ANSWER"},
+ {$bot, "created_at": "t3", "body": "## Review by lumo-max\n\nNEW-REVIEW"},
+ {"user": {"login": "passer-by", "type": "User"}, "author_association": "NONE",
+  "created_at": "t4", "body": "STRANGER-MARKER"},
+ {"user": {"login": "x", "type": "User"}, "author_association": "CONTRIBUTOR",
+  "created_at": "t5", "body": "CONTRIBUTOR-MARKER"},
+ {"user": {"login": "helper[bot]", "type": "Bot"}, "author_association": "MEMBER",
+  "created_at": "t6", "body": "OTHER-BOT-MARKER"},
+ {$joe, "created_at": "t7", "body": "ANSWER-ONE"},
+ {"user": {"login": "owner", "type": "User"}, "author_association": "OWNER",
+  "created_at": "t8", "body": "ANSWER-TWO"},
+ {$bot, "created_at": "t9", "body": "## Second look by lumo-max\n\nLOOK"}]
+JSON
+jq -r -f "$top/review/review.jq" "$tmp/comments.json" >"$tmp/picked"
+check "the last review is the one checked" grep -q NEW-REVIEW "$tmp/picked"
+check "an earlier review is not" lacks OLD-REVIEW "$tmp/picked"
+jq -r -f "$top/review/answers.jq" "$tmp/comments.json" >"$tmp/picked"
+check "a member's answer after the review is taken" grep -q ANSWER-ONE "$tmp/picked"
+check "an owner's answer is taken" grep -q ANSWER-TWO "$tmp/picked"
+check "answers say who and when" grep -q '^### From maint, t7$' "$tmp/picked"
+check "answers to an earlier review are not taken" lacks OLD-ANSWER "$tmp/picked"
+check "comments before the review are not taken" lacks EARLY-MARKER "$tmp/picked"
+check "a stranger's comment is not taken" lacks STRANGER-MARKER "$tmp/picked"
+check "a contributor's comment is not taken" lacks CONTRIBUTOR-MARKER "$tmp/picked"
+check "a bot's comment is not taken" lacks OTHER-BOT-MARKER "$tmp/picked"
+check "the second look is not taken" lacks LOOK "$tmp/picked"
+
+printf '[{%s, "created_at": "t0", "body": "no review here"}]\n' "$joe" \
+  >"$tmp/comments.json"
+jq -r -f "$top/review/review.jq" "$tmp/comments.json" >"$tmp/picked"
+check "with no review, no review is picked" test ! -s "$tmp/picked"
+jq -r -f "$top/review/answers.jq" "$tmp/comments.json" >"$tmp/picked"
+check "with no review, no answers are picked" test ! -s "$tmp/picked"
+printf '[{%s, "created_at": "t0", "body": "## Review by lumo-max\\n\\nR"}]\n' "$bot" \
+  >"$tmp/comments.json"
+jq -r -f "$top/review/answers.jq" "$tmp/comments.json" >"$tmp/picked"
+check "a review not yet answered has no answers" test ! -s "$tmp/picked"
+jq -r -f "$top/review/review.jq" "$tmp/comments.json" >"$tmp/picked"
+check "a review not yet answered is still found" grep -q '^R$' "$tmp/picked"
+echo '[]' >"$tmp/comments.json"
+check "no comments at all is no error" jq -r -f "$top/review/answers.jq" "$tmp/comments.json"
+
 echo "1..$n"
 [ "$failed" -eq 0 ]

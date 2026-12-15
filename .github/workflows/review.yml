@@ -23,6 +23,12 @@
 # AGENTS.md (decision 0011). Repositories call this workflow; see
 # review/README.md for the ten lines that do it.
 #
+# It runs on a pull request's opening or being marked ready, and on the
+# labels "review", which asks for the review again, and "answered",
+# which asks the model to check the author's answers to its review and
+# labels the pull request "consensus" or "no-consensus" (decision
+# 0012). Other labels do nothing.
+#
 # The review job holds the API key and can read the repository but
 # write nothing. The comment job can post to the pull request but never
 # sees the key. Pull requests from forks are skipped: GitHub gives them
@@ -63,7 +69,8 @@ jobs:
   review:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft
+      !github.event.pull_request.draft &&
+      (github.event.action != 'labeled' || github.event.label.name == 'review')
     runs-on: ubuntu-24.04
     # Three tries of up to ten minutes each, and four between them.
     timeout-minutes: 40
@@ -130,3 +137,132 @@ jobs:
           if [ "$LABEL" = review ]; then
             gh api -X DELETE "repos/$REPO/issues/$PR/labels/review" >/dev/null || :
           fi
+
+  # The answers to the review, checked by the model that wrote it.
+  check:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      github.event.action == 'labeled' && github.event.label.name == 'answered'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: strandkip/conventions
+          ref: ${{ inputs.conventions-ref }}
+          path: .review-conventions
+          persist-credentials: false
+      # The last review the workflow posted, and what people who can
+      # write to the repository said after it. Anyone else's comments
+      # are left out: on a public repository, anyone can comment.
+      - name: Find the review and the answers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # Twenty pages of a hundred; a pull request with more is
+          # refused rather than checked on part of its comments.
+          page=1
+          while :
+          do
+            gh api "repos/$REPO/issues/$PR/comments?per_page=100&page=$page" \
+              >"$RUNNER_TEMP/page-$page.json"
+            [ "$(jq length "$RUNNER_TEMP/page-$page.json")" -eq 100 ] || break
+            if [ "$page" -eq 20 ]; then
+              echo "more than 2000 comments: too many to check" >&2
+              exit 1
+            fi
+            page=$((page + 1))
+          done
+          jq -s 'add // []' "$RUNNER_TEMP"/page-*.json >"$RUNNER_TEMP/comments.json"
+          c=.review-conventions/review
+          jq -r -f "$c/review.jq" "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/first.md"
+          jq -r -f "$c/answers.jq" "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/answers.md"
+      - name: Check the answers
+        env:
+          REVIEW_API_KEY: ${{ secrets.REVIEW_API_KEY }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          URL: ${{ inputs.base-url }}
+          MODEL: ${{ inputs.model }}
+          MAX_BYTES: ${{ inputs.max-bytes }}
+          MAX_TOKENS: ${{ inputs.max-tokens }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          REREVIEW: ${{ contains(github.event.pull_request.labels.*.name, 'review') }}
+        run: |
+          out=$RUNNER_TEMP/check.md
+          # The label "review" stays on until the new review is posted.
+          if [ "$REREVIEW" = true ]; then
+            echo "A new review has been asked for and not yet posted: add the label \`answered\` again once it is, and its findings are answered." >"$out"
+          elif [ ! -s "$RUNNER_TEMP/first.md" ]; then
+            echo "There is no review by the workflow on this pull request to check." >"$out"
+          elif [ ! -s "$RUNNER_TEMP/answers.md" ]; then
+            echo "There are no answers to the review to check: answer its findings by number, then add the label \`answered\` again." >"$out"
+          else
+            sh .review-conventions/tools/review -b "$BASE" -h "$HEAD" \
+                -c .review-conventions -u "$URL" -m "$MODEL" \
+                -s "$MAX_BYTES" -t "$MAX_TOKENS" \
+                -R "$RUNNER_TEMP/first.md" -A "$RUNNER_TEMP/answers.md" \
+                -o "$out"
+            # It writes nothing when nothing has changed.
+            [ -s "$out" ] ||
+              echo "The pull request changes nothing, so there is nothing to check." >"$out"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: check
+          path: ${{ runner.temp }}/check.md
+          retention-days: 7
+
+  comment-check:
+    needs: check
+    if: always() && needs.check.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v4
+        if: needs.check.result == 'success'
+        with:
+          name: check
+          path: ${{ runner.temp }}/check
+      - name: Post the check and label the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          FILE: ${{ runner.temp }}/check/check.md
+          RESULT: ${{ needs.check.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Take "answered" off, so that putting it back asks again,
+          # and any earlier verdict, which this one replaces.
+          for l in answered consensus no-consensus
+          do
+            gh api -X DELETE "repos/$REPO/issues/$PR/labels/$l" >/dev/null 2>&1 || :
+          done
+          if [ "$RESULT" != success ] || [ ! -s "$FILE" ]; then
+            gh api "repos/$REPO/issues/$PR/comments" -f "body=The check of the answers to the review failed ([the run]($RUN)). Add the label \`answered\` again to retry." >/dev/null
+            exit 0
+          fi
+          gh api "repos/$REPO/issues/$PR/comments" -F "body=@$FILE" >/dev/null
+          if grep -qx '\*\*Consensus:\*\* yes' "$FILE"; then
+            verdict=consensus
+          elif grep -qx '\*\*Consensus:\*\* no' "$FILE"; then
+            verdict=no-consensus
+          else
+            exit 0
+          fi
+          gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$verdict" >/dev/null
