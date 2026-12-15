@@ -398,6 +398,23 @@ check "nothing outside .github/workflows is sent as called" \
   jq -e '.messages[1].content | contains("OUTSIDE-MARKER") | not' "$tmp/request"
 check "a called path with .. is not followed" \
   jq -e '.messages[1].content | contains("has a character it cannot have") | not' "$tmp/request"
+ctx=$(cat "$top/CONVENTIONS.md" "$top/decisions/README.md" AGENTS.md | wc -c)
+dsz=$(git diff --unified=10 "$callbase...calls" | wc -c)
+run -b "$callbase" -h calls -s $((ctx + dsz + 2000))
+check "a called workflow too big for the budget is not sent" \
+  jq -e '.messages[1].content | contains("github.event.label.name == '"'review'"'") | not' "$tmp/request"
+check "a smaller one still is" \
+  jq -e '.messages[1].content | contains("LOCAL-WF-MARKER")' "$tmp/request"
+check "the review says one was left out" \
+  grep -q '1 workflow(s) that the change calls did not fit' "$tmp/out"
+mkdir -p "$tmp/conv2/decisions" "$tmp/conv2/review"
+cp "$top/CONVENTIONS.md" "$tmp/conv2/"
+cp "$top/decisions/README.md" "$tmp/conv2/decisions/"
+cp "$top/review/brief.md" "$tmp/conv2/review/"
+run -b "$callbase" -h calls -c "$tmp/conv2"
+check "a called workflow missing from the conventions copy is skipped" status_is 0
+check "and nothing is sent for it" \
+  jq -e '.messages[1].content | contains("which this change calls as strandkip") | not' "$tmp/request"
 run -h calls
 check "a called workflow that the change adds is sent whole, not as called" \
   jq -e '.messages[1].content | contains("The whole of .github/workflows/local.yml") and (contains("local.yml, at calls, which") | not)' "$tmp/request"

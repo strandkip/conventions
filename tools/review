@@ -326,6 +326,7 @@ left=$((max - $(size "$tmp/context")))
   die "max-bytes $max leaves no room for the code"
 
 notes=
+cut=
 if [ -n "$all" ]; then
   # The whole tree, in path order, while it fits; the rest are named.
   : >"$tmp/left-out"
@@ -384,6 +385,7 @@ else
   } >>"$tmp/context"
   if [ "$dsize" -gt "$left" ]; then
     notes="The diff was longer than the budget, so the end of it was cut, and no whole files were sent."
+    cut=1
     left=0
   else
     left=$((left - dsize))
@@ -402,6 +404,7 @@ else
       sed -n "s/^[[:space:]-]*uses:[[:space:]]*[\"']\{0,1\}\([^\"'[:space:]#]*\).*/\1/p"
   done <"$tmp/workflows" | sort -u >"$tmp/uses"
   convat=$(git -C "$conv" rev-parse --short HEAD 2>/dev/null) || convat=
+  unsent=0
   while IFS= read -r use
   do
     case $use in
@@ -411,7 +414,7 @@ else
 
       ./.github/workflows/*)
         path=${use#./}
-        grep -qx "$path" "$tmp/workflows" && continue
+        grep -Fqx "$path" "$tmp/workflows" && continue
         git show "$head:$path" >"$tmp/file" 2>/dev/null || continue
         title="$path, at $head, which this change calls"
         ;;
@@ -435,8 +438,13 @@ else
         cat "$tmp/file"
       } >>"$tmp/context"
       left=$((left - fsize - ${#title} - 20))
+    else
+      unsent=$((unsent + 1))
     fi
   done <"$tmp/uses"
+  if [ "$unsent" -gt 0 ]; then
+    notes="${notes:+$notes }$unsent workflow(s) that the change calls did not fit in the budget and were not sent."
+  fi
 
   # Then whole changed files, at head, smallest first, while they fit.
   tab=$(printf '\t')
@@ -462,8 +470,8 @@ else
       skipped=$((skipped + 1))
     fi
   done <"$tmp/files"
-  if [ "$skipped" -gt 0 ] && [ -z "$notes" ]; then
-    notes="$skipped changed file(s) did not fit in the budget and were seen only through the diff."
+  if [ "$skipped" -gt 0 ] && [ -z "$cut" ]; then
+    notes="${notes:+$notes }$skipped changed file(s) did not fit in the budget and were seen only through the diff."
   fi
 fi
 
