@@ -53,6 +53,8 @@ sed -n 2,20p "$top/tools/check-licence" >"$tmp/header"
 repo=$tmp/repo
 git init -q "$repo"
 cd "$repo" || exit 2
+git config user.email test@example.org
+git config user.name Test
 cp "$top/LICENCE" LICENCE
 for f in a.yml b.yaml c.jq d.txt
 do
