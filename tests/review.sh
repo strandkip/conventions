@@ -531,14 +531,18 @@ cat >"$tmp/comments.json" <<JSON
  {$joe, "created_at": "t7", "body": "ANSWER-ONE"},
  {"user": {"login": "owner", "type": "User"}, "author_association": "OWNER",
   "created_at": "t8", "body": "ANSWER-TWO"},
+ {"user": {"login": "pr-author", "type": "User"}, "author_association": "CONTRIBUTOR",
+  "created_at": "t8a", "body": "AUTHOR-ANSWER"},
  {$bot, "created_at": "t9", "body": "## Second look by lumo-max\n\nLOOK"}]
 JSON
 jq -r -f "$top/review/review.jq" "$tmp/comments.json" >"$tmp/picked"
 check "the last review is the one checked" grep -q NEW-REVIEW "$tmp/picked"
 check "an earlier review is not" lacks OLD-REVIEW "$tmp/picked"
-jq -r -f "$top/review/answers.jq" "$tmp/comments.json" >"$tmp/picked"
+jq -r --arg author pr-author -f "$top/review/answers.jq" "$tmp/comments.json" >"$tmp/picked"
 check "a member's answer after the review is taken" grep -q ANSWER-ONE "$tmp/picked"
 check "an owner's answer is taken" grep -q ANSWER-TWO "$tmp/picked"
+check "the pull request's author's answer is taken, whatever GitHub calls them" \
+  grep -q AUTHOR-ANSWER "$tmp/picked"
 check "answers say who and when" grep -q '^### From maint, t7$' "$tmp/picked"
 check "answers to an earlier review are not taken" lacks OLD-ANSWER "$tmp/picked"
 check "comments before the review are not taken" lacks EARLY-MARKER "$tmp/picked"
@@ -551,16 +555,16 @@ printf '[{%s, "created_at": "t0", "body": "no review here"}]\n' "$joe" \
   >"$tmp/comments.json"
 jq -r -f "$top/review/review.jq" "$tmp/comments.json" >"$tmp/picked"
 check "with no review, no review is picked" test ! -s "$tmp/picked"
-jq -r -f "$top/review/answers.jq" "$tmp/comments.json" >"$tmp/picked"
+jq -r --arg author pr-author -f "$top/review/answers.jq" "$tmp/comments.json" >"$tmp/picked"
 check "with no review, no answers are picked" test ! -s "$tmp/picked"
 printf '[{%s, "created_at": "t0", "body": "## Review by lumo-max\\n\\nR"}]\n' "$bot" \
   >"$tmp/comments.json"
-jq -r -f "$top/review/answers.jq" "$tmp/comments.json" >"$tmp/picked"
+jq -r --arg author pr-author -f "$top/review/answers.jq" "$tmp/comments.json" >"$tmp/picked"
 check "a review not yet answered has no answers" test ! -s "$tmp/picked"
 jq -r -f "$top/review/review.jq" "$tmp/comments.json" >"$tmp/picked"
 check "a review not yet answered is still found" grep -q '^R$' "$tmp/picked"
 echo '[]' >"$tmp/comments.json"
-check "no comments at all is no error" jq -r -f "$top/review/answers.jq" "$tmp/comments.json"
+check "no comments at all is no error" jq -r --arg author pr-author -f "$top/review/answers.jq" "$tmp/comments.json"
 
 echo "1..$n"
 [ "$failed" -eq 0 ]

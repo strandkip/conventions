@@ -169,6 +169,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           # Twenty pages of a hundred; a pull request with more is
           # refused rather than checked on part of its comments.
@@ -187,7 +188,8 @@ jobs:
           jq -s 'add // []' "$RUNNER_TEMP"/page-*.json >"$RUNNER_TEMP/comments.json"
           c=.review-conventions/review
           jq -r -f "$c/review.jq" "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/first.md"
-          jq -r -f "$c/answers.jq" "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/answers.md"
+          jq -r --arg author "$AUTHOR" -f "$c/answers.jq" \
+            "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/answers.md"
       - name: Check the answers
         env:
           REVIEW_API_KEY: ${{ secrets.REVIEW_API_KEY }}
