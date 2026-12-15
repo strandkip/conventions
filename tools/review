@@ -50,8 +50,10 @@
 # the brief in review/brief.md as its instructions, then, as far as
 # max-bytes allows: CONVENTIONS.md and the decisions index, AGENTS.md at
 # head, the pull request's title and body from PR_TITLE and PR_BODY, the
-# diff, and the whole of each changed file. max-bytes and max-tokens
-# bound what one review can cost.
+# diff, any workflow that a changed workflow calls, in the repository
+# itself or in strandkip/conventions (from the copy given with -c), and
+# the whole of each changed file. max-bytes and max-tokens bound what
+# one review can cost.
 #
 # The answer is streamed, since a gateway may give up on a connection
 # that is silent while the model writes: Lumo's did, after three
@@ -386,6 +388,55 @@ else
   else
     left=$((left - dsize))
   fi
+
+  # Workflows that a changed workflow calls: the change leans on them
+  # without showing them, and a reviewer cannot fetch them. Those in
+  # this repository come from head; those in strandkip/conventions from
+  # the copy this review runs from, which the calling workflow checks
+  # out at the same ref as callers name (main), or says otherwise.
+  git -c core.quotePath=false diff --name-only --no-renames --diff-filter=d \
+    "$base...$head" -- .github/workflows >"$tmp/workflows" || exit 2
+  while IFS= read -r path
+  do
+    git show "$head:$path" 2>/dev/null |
+      sed -n "s/^[[:space:]-]*uses:[[:space:]]*[\"']\{0,1\}\([^\"'[:space:]#]*\).*/\1/p"
+  done <"$tmp/workflows" | sort -u >"$tmp/uses"
+  convat=$(git -C "$conv" rev-parse --short HEAD 2>/dev/null) || convat=
+  while IFS= read -r use
+  do
+    case $use in
+      *..*)
+        continue
+        ;;
+
+      ./.github/workflows/*)
+        path=${use#./}
+        grep -qx "$path" "$tmp/workflows" && continue
+        git show "$head:$path" >"$tmp/file" 2>/dev/null || continue
+        title="$path, at $head, which this change calls"
+        ;;
+
+      strandkip/conventions/.github/workflows/*@*)
+        path=${use#strandkip/conventions/}
+        path=${path%@*}
+        [ -f "$conv/$path" ] || continue
+        cat "$conv/$path" >"$tmp/file"
+        title="$path, from strandkip/conventions${convat:+ at $convat}, which this change calls as $use"
+        ;;
+
+      *)
+        continue
+        ;;
+    esac
+    fsize=$(size "$tmp/file")
+    if [ "$left" -gt 0 ] && [ "$fsize" -lt "$left" ]; then
+      {
+        section "$title"
+        cat "$tmp/file"
+      } >>"$tmp/context"
+      left=$((left - fsize - ${#title} - 20))
+    fi
+  done <"$tmp/uses"
 
   # Then whole changed files, at head, smallest first, while they fit.
   tab=$(printf '\t')
