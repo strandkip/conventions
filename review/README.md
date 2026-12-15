@@ -72,7 +72,14 @@ standing among the review's findings; it is not proof that the change
 is right.
 
 Adding `answered` again, after more fixes, asks again. The label comes
-off once the check has posted, and the earlier verdict with it.
+off once the check has posted, and the earlier verdict with it. While
+a new review asked for with `review` has not yet been posted,
+`answered` is turned away with a note: answer the new review first.
+A pull request with more than 2,000 comments is not checked.
+
+[review.jq](review.jq) and [answers.jq](answers.jq) pick the review
+and its answers out of the pull request's comments; `tests/review.sh`
+tests them.
 
 Drafts and pull requests from forks are not reviewed.
 

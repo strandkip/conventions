@@ -170,30 +170,24 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
+          # Twenty pages of a hundred; a pull request with more is
+          # refused rather than checked on part of its comments.
           page=1
-          while [ "$page" -le 20 ]
+          while :
           do
             gh api "repos/$REPO/issues/$PR/comments?per_page=100&page=$page" \
               >"$RUNNER_TEMP/page-$page.json"
             [ "$(jq length "$RUNNER_TEMP/page-$page.json")" -eq 100 ] || break
+            if [ "$page" -eq 20 ]; then
+              echo "more than 2000 comments: too many to check" >&2
+              exit 1
+            fi
             page=$((page + 1))
           done
           jq -s 'add // []' "$RUNNER_TEMP"/page-*.json >"$RUNNER_TEMP/comments.json"
-          jq -r '
-            (map(.user.login == "github-actions[bot]" and
-              (.body | startswith("## Review by "))) | rindex(true)) as $i
-            | if $i == null then empty else .[$i].body end' \
-            "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/first.md"
-          jq -r '
-            (map(.user.login == "github-actions[bot]" and
-              (.body | startswith("## Review by "))) | rindex(true)) as $i
-            | if $i == null then empty else
-                .[$i + 1:][]
-                | select(.user.type != "Bot" and
-                    (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")))
-                | "### From \(.user.login), \(.created_at)\n\n\(.body)\n"
-              end' \
-            "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/answers.md"
+          c=.review-conventions/review
+          jq -r -f "$c/review.jq" "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/first.md"
+          jq -r -f "$c/answers.jq" "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/answers.md"
       - name: Check the answers
         env:
           REVIEW_API_KEY: ${{ secrets.REVIEW_API_KEY }}
@@ -205,9 +199,13 @@ jobs:
           MAX_TOKENS: ${{ inputs.max-tokens }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          REREVIEW: ${{ contains(github.event.pull_request.labels.*.name, 'review') }}
         run: |
           out=$RUNNER_TEMP/check.md
-          if [ ! -s "$RUNNER_TEMP/first.md" ]; then
+          # The label "review" stays on until the new review is posted.
+          if [ "$REREVIEW" = true ]; then
+            echo "A new review has been asked for and not yet posted: add the label \`answered\` again once it is, and its findings are answered." >"$out"
+          elif [ ! -s "$RUNNER_TEMP/first.md" ]; then
             echo "There is no review by the workflow on this pull request to check." >"$out"
           elif [ ! -s "$RUNNER_TEMP/answers.md" ]; then
             echo "There are no answers to the review to check: answer its findings by number, then add the label \`answered\` again." >"$out"
@@ -217,6 +215,9 @@ jobs:
                 -s "$MAX_BYTES" -t "$MAX_TOKENS" \
                 -R "$RUNNER_TEMP/first.md" -A "$RUNNER_TEMP/answers.md" \
                 -o "$out"
+            # It writes nothing when nothing has changed.
+            [ -s "$out" ] ||
+              echo "The pull request changes nothing, so there is nothing to check." >"$out"
           fi
       - uses: actions/upload-artifact@v4
         with:
