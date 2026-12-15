@@ -18,13 +18,14 @@
 # distribute it for any purpose without restriction. The disclaimer
 # above applies to it too.
 
-# make test: the tests for tools/review, and the licence check on this
-# repository itself.
+# make test: the tests for tools/review and tools/check-licence, and
+# the licence check on this repository itself.
 
 SH = sh
 
 test:
 	$(SH) tests/review.sh
+	$(SH) tests/check-licence.sh
 	$(SH) tools/check-licence .
 
 .PHONY: test

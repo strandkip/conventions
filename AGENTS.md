@@ -38,7 +38,8 @@ the review of a whole repository, started by hand.
 
 ## Building and testing
 
-    make test    # tests/review.sh, under SH (sh by default), and check-licence
+    make test    # tests/review.sh and tests/check-licence.sh, under SH
+                 # (sh by default), and check-licence
 
 Run it under dash, bash --posix and an OpenBSD sh (oksh, or joksh from
 strandkip/joksh) too. shellcheck and actionlint should be clean.
