@@ -171,28 +171,8 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
-          # Twenty pages of a hundred; a pull request with more is
-          # refused rather than checked on part of its comments. A
-          # twenty-first page tells 2000 from more. The names are
-          # padded, so that the glob below keeps the pages in order.
-          page=1
-          while :
-          do
-            f=$RUNNER_TEMP/page-$(printf '%02d' "$page").json
-            gh api "repos/$REPO/issues/$PR/comments?per_page=100&page=$page" >"$f"
-            n=$(jq length "$f")
-            if [ "$page" -eq 21 ]; then
-              if [ "$n" -gt 0 ]; then
-                echo "more than 2000 comments: too many to check" >&2
-                exit 1
-              fi
-              break
-            fi
-            [ "$n" -eq 100 ] || break
-            page=$((page + 1))
-          done
-          jq -s 'add // []' "$RUNNER_TEMP"/page-*.json >"$RUNNER_TEMP/comments.json"
           c=.review-conventions/review
+          sh "$c/comments.sh" "$REPO" "$PR" "$RUNNER_TEMP/comments.json"
           jq -r -f "$c/review.jq" "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/first.md"
           jq -r --arg author "$AUTHOR" -f "$c/answers.jq" \
             "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/answers.md"
