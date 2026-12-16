@@ -25,8 +25,8 @@ In this order of importance:
 3. Departures from the conventions or from AGENTS.md: GNU extensions
    in sh, awk, sed, make and the rest; anything that is not POSIX sh;
    perl; missing licence headers; a behaviour change without tests, or
-   a bug fix without a test that fails without it; a README or manual
-   page left out of step with the code.
+   a bug fix without a test that fails without it; a README, manual
+   page or `.github/about` left out of step with the code.
 4. Gaps: cases the change does not handle, or that its tests do not
    reach.
 

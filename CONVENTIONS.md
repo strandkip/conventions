@@ -141,5 +141,9 @@ it says otherwise; private material lives in strandkip/private.
 - Where sessions span days, leave a short curated note in
   `docs/context/` for the next one: what changed, what is undecided, what
   to do next. Never a transcript, and fit to publish.
+- `.github/about` says what the repository is and what state it is in
+  ([0013](decisions/0013-each-repository-describes-itself.md)). Change
+  it in the same pull request as work that makes it untrue; a nightly
+  job copies it to GitHub and to the organisation's profile page.
 - Facts about the maintainer and his machines that are not fit for a
   public repository belong in the Claude project's memory, not here.

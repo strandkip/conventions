@@ -1,0 +1,7 @@
+[
+  {"name": "alpha", "private": false, "archived": false},
+  {"name": "beta", "private": false, "archived": false},
+  {"name": "old", "private": false, "archived": true},
+  {"name": "secret", "private": true, "archived": false},
+  {"name": ".github", "private": false, "archived": false}
+]

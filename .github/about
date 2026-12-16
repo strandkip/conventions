@@ -1,0 +1,8 @@
+# What this repository is and where it stands, for its GitHub
+# description and topics and for https://github.com/strandkip. Keep it
+# true: change it in the same pull request as the work that changes it.
+# The keys are described in tools/profile in strandkip/conventions.
+description: How work is done in the Strandkip repositories, and why.
+state: working
+# The profile page links the conventions in its own words.
+hide: yes

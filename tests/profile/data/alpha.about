@@ -1,0 +1,8 @@
+# a comment
+rank: 20
+description: Alpha does one thing: well.
+state: live
+homepage: https://alpha.example
+note: For testing.
+agents: alpha, for agents, with words enough to need wrapping onto a
+agents: second line of the list.

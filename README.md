@@ -7,6 +7,9 @@ How work is done in the Strandkip repositories, and why.
 - [decisions/](decisions/README.md): the reasons, one record each.
 - [review/](review/README.md): the review of every pull request by a
   second model, and how a repository turns it on.
+- [tools/profile](tools/profile): copies each repository's
+  `.github/about` into its GitHub description and topics, and into the
+  organisation's profile page; strandkip/.github runs it each night.
 - [tools/check-licence](tools/check-licence): checks that a repository
   has an ISC `LICENCE`, ending with the paragraph for parts without
   copyright, and a licence header in every source file it owns.
