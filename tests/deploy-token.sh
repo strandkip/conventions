@@ -19,7 +19,6 @@
 # distribute it for any purpose without restriction. The disclaimer
 # above applies to it too.
 #
-# profile: keep each repository's description and topics, and the
 # Tests for tools/deploy-token, in TAP. gh(1) and curl(1) are replaced
 # by those in tests/deploy-token/bin, which log what would change.
 

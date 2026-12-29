@@ -19,7 +19,6 @@
 # distribute it for any purpose without restriction. The disclaimer
 # above applies to it too.
 #
-# profile: keep each repository's description and topics, and the
 # A stand-in for curl(1) talking to Cloudflare, for
 # tests/deploy-token.sh. It wants the right token on standard input,
 # and logs its arguments, so that a token among them would show.
@@ -84,8 +83,21 @@ case "$method ${path%%\?*}" in
     ;;
 
   'GET accounts/acc0/tokens')
-    r='[{"id": "01d", "name": "alpha production deploy"},
-      {"id": "0ff", "name": "alpha"}]'
+    # Two pages, the first of them short.
+    case $path in
+      *'&page=1')
+        r='[{"id": "0ff", "name": "alpha"}]'
+        ;;
+
+      *'&page=2')
+        r='[{"id": "01d", "name": "alpha production deploy"}]'
+        ;;
+
+      *)
+        r='[]'
+        ;;
+
+    esac
     ;;
 
   'POST accounts/acc0/tokens')

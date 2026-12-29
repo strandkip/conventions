@@ -19,7 +19,6 @@
 # distribute it for any purpose without restriction. The disclaimer
 # above applies to it too.
 #
-# profile: keep each repository's description and topics, and the
 # deploy-token: give a repository's deploy job a Cloudflare token that
 # only its main branch can use, without clicking through either site.
 #
@@ -213,8 +212,13 @@ tokens()
   do
     list=$(cf GET "accounts/$account/tokens?per_page=50&page=$page") ||
       return 1
+    case $(field '.result | length' "$list") in
+      ''|0)
+        return 0
+        ;;
+
+    esac
     field ".result[] | select(.name == \"$1\") | .id" "$list"
-    [ "$(field '.result | length' "$list")" -eq 50 ] || return 0
     page=$((page + 1))
   done
 }

@@ -19,7 +19,6 @@
 # distribute it for any purpose without restriction. The disclaimer
 # above applies to it too.
 #
-# profile: keep each repository's description and topics, and the
 # A stand-in for gh(1), for tests/deploy-token.sh. $STATE holds what
 # GitHub would: env (the environment's branch setting), rules, secrets
 # (the repository's) and attempt. It logs what changes anything.
@@ -87,16 +86,24 @@ case "$method $path" in
     ;;
 
   'POST '*/runs/7/rerun)
-    echo 2 >"$STATE/attempt"
+    echo rerun >"$STATE/attempt"
     r='{}'
     ;;
 
   'GET '*/runs/7)
+    # The first look after a rerun still shows the run before it.
+    if [ "$attempt" = rerun ]
+    then
+      attempt=1
+      conclusion=success
+      echo 2 >"$STATE/attempt"
+    fi
     r="{\"run_attempt\": $attempt, \"status\": \"completed\",
       \"conclusion\": \"$conclusion\"}"
     ;;
 
   'GET '*/runs/7/jobs)
+    [ "$attempt" = 2 ] || echo 'jobs asked for too soon' >>"$STATE/log"
     r="{\"jobs\": [{\"name\": \"test\", \"conclusion\": \"success\"},
       {\"name\": \"deploy\", \"conclusion\": \"$(cat "$STATE/job")\"}]}"
     ;;
