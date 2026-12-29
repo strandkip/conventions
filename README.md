@@ -10,6 +10,9 @@ How work is done in the Strandkip repositories, and why.
 - [tools/profile](tools/profile): copies each repository's
   `.github/about` into its GitHub description and topics, and into the
   organisation's profile page; strandkip/.github runs it each night.
+- [tools/deploy-token](tools/deploy-token): gives a repository's deploy
+  job a new Cloudflare token that only its main branch can use, and
+  replaces it when run again.
 - [tools/check-licence](tools/check-licence): checks that a repository
   has an ISC `LICENCE`, ending with the paragraph for parts without
   copyright, and a licence header in every source file it owns.

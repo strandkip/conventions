@@ -10,7 +10,9 @@ repository.
 The conventions themselves, and the tools that every repository shares:
 `tools/check-licence`, copied into each repository that runs it;
 `tools/profile`, which strandkip/.github runs each night to copy each
-repository's `.github/about` out (decision 0013); and the review by a
+repository's `.github/about` out (decision 0013); `tools/deploy-token`,
+which the maintainer runs to give a Worker's repository its Cloudflare
+token (its header says how it works); and the review by a
 second model (decision 0011): `tools/review`, its three
 briefs in `review/`, the reusable workflow `.github/workflows/review.yml`
 that each repository calls, and `.github/workflows/full-review.yml`,
@@ -40,7 +42,7 @@ the review of a whole repository, started by hand.
 
 ## Building and testing
 
-    make test    # tests/review.sh and tests/profile.sh, under SH
+    make test    # tests/review.sh, profile.sh and deploy-token.sh, under SH
                  # (sh by default), and check-licence
 
 Run it under dash, bash --posix and an OpenBSD sh (oksh, or joksh from

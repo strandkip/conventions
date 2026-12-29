@@ -1,0 +1,378 @@
+#!/bin/sh
+#
+# Copyright (c) 2026 Joe Abley
+#
+# Permission to use, copy, modify, and distribute this software for any
+# purpose with or without fee is hereby granted, provided that the above
+# copyright notice and this permission notice appear in all copies.
+#
+# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+# WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+# MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+# ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+# WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+# ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+# OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+#
+# Where any part of this software is not protected by copyright, the
+# author claims no rights in it, and anyone may use, copy, modify and
+# distribute it for any purpose without restriction. The disclaimer
+# above applies to it too.
+#
+# profile: keep each repository's description and topics, and the
+# deploy-token: give a repository's deploy job a Cloudflare token that
+# only its main branch can use, without clicking through either site.
+#
+# usage: deploy-token REPO[+d1][+r2] ...
+#
+# For each REPO in strandkip, whose Worker has the same name:
+#
+# 1. its GitHub environment "production" is made, if need be, and
+#    limited to the branch main;
+# 2. a new Cloudflare token is made that can deploy that one Worker,
+#    and also edit D1 or R2 if the name ends in +d1 or +r2, and goes
+#    into the environment, with the account's ID, as
+#    CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID;
+# 3. the last CI run of main is run again, to prove that it deploys;
+# 4. only then, the repository's own secrets with those names go, and
+#    so do tokens that this program made for it before.
+#
+# So running it again replaces the token. It needs curl, jq, and gh(1)
+# signed in as someone who administers the repositories. It asks for a
+# Cloudflare token that can make others, and prints the link that makes
+# one. When everything has worked, it deletes that one too.
+#
+# Neither token is printed, or given to a command as an argument, where
+# ps(1) would show it. They go to curl and gh in here-documents, which
+# some shells keep, for a moment, in a file that only you can read.
+#
+# Exits 0 on success, 1 on failure, 2 on usage errors.
+
+set -u
+
+org=strandkip
+api=https://api.cloudflare.com/client/v4
+wait=${DEPLOY_TOKEN_WAIT:-10}
+link='https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22account_api_tokens%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22read%22%7D%5D&name=deploy-token'
+
+usage()
+{
+  echo 'usage: deploy-token REPO[+d1][+r2] ...' >&2
+  exit 2
+}
+
+die()
+{
+  echo "deploy-token: $*" >&2
+  exit 1
+}
+
+# cf METHOD PATH [BODY]: ask Cloudflare, and print its answer. The
+# token goes to curl on standard input.
+cf()
+{
+  if [ $# -gt 2 ]
+  then
+    set -- "$1" "$2" --data "$3"
+  fi
+  cf_method=$1
+  cf_path=$2
+  shift 2
+  cf_answer=$(curl -sS -K - -X "$cf_method" \
+    -H 'Content-Type: application/json' "$@" "$api/$cf_path" <<END
+header = "Authorization: Bearer $maker"
+END
+  ) || return 1
+  if [ "$(field '.success' "$cf_answer")" != true ]
+  then
+    echo "deploy-token: Cloudflare refused $cf_method $cf_path:" \
+      "$(field '[.errors[]?.message] | join("; ")' "$cf_answer")" >&2
+    return 1
+  fi
+  cat <<END
+$cf_answer
+END
+}
+
+# field FILTER JSON
+field()
+{
+  jq -r "$1" <<END 2>/dev/null
+$2
+END
+}
+
+# group NAME: the ID of the permission group called NAME.
+group()
+{
+  group_id=$(field ".result[] | select(.name == \"$1\") | .id" "$groups")
+  case $group_id in
+    ''|*[!0-9a-f]*)
+      die "Cloudflare has no one permission called \"$1\""
+      ;;
+
+  esac
+}
+
+# limit REPO: make the environment, and let only main use it.
+limit()
+{
+  policy=$(gh api "repos/$org/$1/environments" --jq '
+    .environments[] | select(.name == "production") |
+    .deployment_branch_policy.custom_branch_policies') ||
+    die "$1: cannot read its environments"
+  if [ "$policy" != true ]
+  then
+    gh api -X PUT "repos/$org/$1/environments/production" \
+      -F 'deployment_branch_policy[protected_branches]=false' \
+      -F 'deployment_branch_policy[custom_branch_policies]=true' \
+      >/dev/null || die "$1: cannot make the environment"
+  fi
+  rules=repos/$org/$1/environments/production/deployment-branch-policies
+  names=$(gh api "$rules" --jq \
+    '.branch_policies[] | (.type // "branch") + " " + .name') ||
+    die "$1: cannot read the environment's rules"
+  case $names in
+    'branch main')
+      ;;
+
+    '')
+      gh api -X POST "$rules" -f name=main -f type=branch >/dev/null ||
+        die "$1: cannot limit the environment to main"
+      ;;
+
+    *)
+      die "$1: its environment allows more than main; remove the rest first"
+      ;;
+
+  esac
+  echo "$1: only main can use the environment production"
+}
+
+# last REPO: set run and attempt to CI's last run on main, which has to
+# be of the newest commit, so that running it again changes nothing.
+last()
+{
+  head=$(gh api "repos/$org/$1/commits/main" --jq .sha) ||
+    die "$1: cannot read main"
+  found=$(gh api \
+    "repos/$org/$1/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1" \
+    --jq '.workflow_runs[] |
+      "\(.id) \(.run_attempt) \(.status) \(.head_sha)"') ||
+    die "$1: cannot read its CI runs"
+  run=${found%% *}
+  attempt=${found#* }
+  attempt=${attempt%% *}
+  [ "$found" = "$run $attempt completed $head" ] ||
+    die "$1: CI has not finished with the newest commit on main"
+}
+
+# deploy REPO: run CI again, and wait for it to deploy.
+deploy()
+{
+  gh api -X POST "repos/$org/$1/actions/runs/$run/rerun" >/dev/null ||
+    die "$1: cannot run CI again"
+  echo "$1: deploying, to try the new token (a few minutes)"
+  tries=0
+  while :
+  do
+    sleep "$wait"
+    now=$(gh api "repos/$org/$1/actions/runs/$run" \
+      --jq '"\(.run_attempt) \(.status) \(.conclusion)"') || now=
+    case $now in
+      "$attempt "*|'')
+        ;;
+
+      *' completed success')
+        break
+        ;;
+
+      *' completed '*)
+        die "$1: the deploy failed; no old secret or token was" \
+          "deleted. See https://github.com/$org/$1/actions/runs/$run"
+        ;;
+
+    esac
+    tries=$((tries + 1))
+    [ "$tries" -lt 120 ] ||
+      die "$1: the deploy has not finished; nothing was deleted. See" \
+        "https://github.com/$org/$1/actions/runs/$run"
+  done
+  did=$(gh api "repos/$org/$1/actions/runs/$run/jobs" \
+    --jq '.jobs[] | select(.name == "deploy") | .conclusion') || did=
+  [ "$did" = success ] ||
+    die "$1: CI passed but did not deploy; nothing was deleted"
+  echo "$1: deployed with the new token"
+}
+
+# tokens NAME: the IDs of the account's tokens called NAME.
+tokens()
+{
+  page=1
+  while :
+  do
+    list=$(cf GET "accounts/$account/tokens?per_page=50&page=$page") ||
+      return 1
+    field ".result[] | select(.name == \"$1\") | .id" "$list"
+    [ "$(field '.result | length' "$list")" -eq 50 ] || return 0
+    page=$((page + 1))
+  done
+}
+
+# renew REPO D1 R2: all of it, for one repository.
+renew()
+{
+  worker=$(field ".result[] | select(.id == \"$1\") | .tag" "$workers")
+  [ -n "$worker" ] || die "$1: there is no Worker with that name"
+  last "$1"
+  limit "$1"
+
+  name="$1 production deploy"
+  old=$(tokens "$name") || die "$1: cannot list the tokens"
+  group 'Individual Workers Editor'
+  policies="{\"effect\": \"allow\",
+    \"permission_groups\": [{\"id\": \"$group_id\"}],
+    \"resources\": {\"com.cloudflare.api.account.$account\":
+      {\"com.cloudflare.edge.worker.script.$worker\": \"*\"}}}"
+  for extra in "$2" "$3"
+  do
+    [ -n "$extra" ] || continue
+    group "$extra"
+    policies="$policies, {\"effect\": \"allow\",
+      \"permission_groups\": [{\"id\": \"$group_id\"}],
+      \"resources\": {\"com.cloudflare.api.account.$account\": \"*\"}}"
+  done
+  made=$(cf POST "accounts/$account/tokens" \
+    "{\"name\": \"$name\", \"policies\": [$policies]}") ||
+    die "$1: no new token was made"
+  value=$(field '.result.value // empty' "$made")
+  [ -n "$value" ] || die "$1: Cloudflare gave no value for the new token"
+  gh secret set CLOUDFLARE_API_TOKEN -R "$org/$1" --env production \
+    >/dev/null <<END || die "$1: cannot set the environment's secrets"
+$value
+END
+  gh secret set CLOUDFLARE_ACCOUNT_ID -R "$org/$1" --env production \
+    >/dev/null <<END || die "$1: cannot set the environment's secrets"
+$account
+END
+  made=
+  value=
+  echo "$1: a new token is in the environment"
+
+  deploy "$1"
+
+  names=$(gh api "repos/$org/$1/actions/secrets?per_page=100" \
+    --jq '.secrets[].name') || die "$1: cannot list its old secrets"
+  for secret in $names
+  do
+    case $secret in
+      CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID)
+        gh secret delete "$secret" -R "$org/$1" >/dev/null ||
+          die "$1: cannot delete the old secret $secret"
+        echo "$1: deleted the repository secret $secret"
+        ;;
+
+    esac
+  done
+  for id in $old
+  do
+    cf DELETE "accounts/$account/tokens/$id" >/dev/null ||
+      die "$1: cannot delete the token this one replaces"
+    echo "$1: deleted the token this one replaces"
+  done
+}
+
+[ $# -gt 0 ] || usage
+for arg
+do
+  repo=${arg%%+*}
+  case $repo in
+    ''|*[!a-z0-9-]*)
+      usage
+      ;;
+
+  esac
+  case ${arg#"$repo"} in
+    ''|+d1|+r2|+d1+r2|+r2+d1)
+      ;;
+
+    *)
+      usage
+      ;;
+
+  esac
+done
+for tool in curl jq gh
+do
+  command -v "$tool" >/dev/null || die "$tool is not installed"
+done
+gh api user --jq .login >/dev/null || die 'gh is not signed in: gh auth login'
+
+if [ -t 0 ]
+then
+  cat <<END
+Open this link, choose the account if it asks, then Review token and
+Create token, and copy what it shows:
+
+$link
+
+Paste it here, and press Return. It will not be shown.
+END
+  trap 'stty echo' EXIT
+  trap 'exit 1' HUP INT TERM
+  stty -echo
+fi
+read -r maker || die 'no token was given'
+if [ -t 0 ]
+then
+  stty echo
+  trap - EXIT HUP INT TERM
+fi
+case $maker in
+  ''|*[!A-Za-z0-9_-]*)
+    die 'that does not look like a Cloudflare token'
+    ;;
+
+esac
+
+account=${CLOUDFLARE_ACCOUNT_ID:-}
+if [ -z "$account" ]
+then
+  answer=$(cf GET accounts) || exit 1
+  account=$(field '.result[].id' "$answer")
+fi
+case $account in
+  ''|*[!0-9a-f]*)
+    die 'cannot tell which account: set CLOUDFLARE_ACCOUNT_ID, the 32' \
+      'characters after dash.cloudflare.com/ in the address bar'
+    ;;
+
+esac
+answer=$(cf GET "accounts/$account/tokens/verify") || exit 1
+self=$(field '.result.id' "$answer")
+groups=$(cf GET "accounts/$account/tokens/permission_groups") || exit 1
+workers=$(cf GET "accounts/$account/workers/scripts") || exit 1
+
+for arg
+do
+  d1=
+  r2=
+  case $arg in
+    *+d1*)
+      d1='D1 Write'
+      ;;
+
+  esac
+  case $arg in
+    *+r2*)
+      r2='Workers R2 Storage Write'
+      ;;
+
+  esac
+  renew "${arg%%+*}" "$d1" "$r2"
+done
+
+cf DELETE "accounts/$account/tokens/$self" >/dev/null ||
+  die 'all done, but the token you pasted could not be deleted: delete it' \
+    'at https://dash.cloudflare.com/?to=/:account/api-tokens'
+echo 'All done. The token you pasted has been deleted.'

@@ -1,0 +1,105 @@
+#!/bin/sh
+#
+# Copyright (c) 2026 Joe Abley
+#
+# Permission to use, copy, modify, and distribute this software for any
+# purpose with or without fee is hereby granted, provided that the above
+# copyright notice and this permission notice appear in all copies.
+#
+# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+# WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+# MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+# ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+# WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+# ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+# OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+#
+# Where any part of this software is not protected by copyright, the
+# author claims no rights in it, and anyone may use, copy, modify and
+# distribute it for any purpose without restriction. The disclaimer
+# above applies to it too.
+#
+# profile: keep each repository's description and topics, and the
+# A stand-in for curl(1) talking to Cloudflare, for
+# tests/deploy-token.sh. It wants the right token on standard input,
+# and logs its arguments, so that a token among them would show.
+
+method=GET
+body=
+args=$*
+while [ $# -gt 0 ]
+do
+  case $1 in
+    -X)
+      method=$2
+      shift
+      ;;
+
+    --data)
+      body=$2
+      shift
+      ;;
+
+    -K|-H)
+      shift
+      ;;
+
+    -*)
+      ;;
+
+    *)
+      url=$1
+      ;;
+
+  esac
+  shift
+done
+echo "$args" >>"$STATE/args"
+if [ "$(cat)" != 'header = "Authorization: Bearer maker-secret"' ]
+then
+  echo '{"success": false, "errors": [{"message": "Invalid API Token"}]}'
+  exit 0
+fi
+path=${url#https://api.cloudflare.com/client/v4/}
+[ "$method" = GET ] ||
+  echo "cf $method $path $(printf '%s' "$body" | jq -c .)" >>"$STATE/log"
+case "$method ${path%%\?*}" in
+  'GET accounts')
+    r='[{"id": "acc0"}]'
+    ;;
+
+  'GET accounts/acc0/tokens/verify')
+    r='{"id": "5e1f"}'
+    ;;
+
+  'GET accounts/acc0/tokens/permission_groups')
+    r='[{"id": "a1", "name": "Individual Workers Editor"},
+      {"id": "a2", "name": "D1 Write"},
+      {"id": "a3", "name": "Workers R2 Storage Write"},
+      {"id": "a4", "name": "D1 Read"}]'
+    ;;
+
+  'GET accounts/acc0/workers/scripts')
+    r='[{"id": "alpha", "tag": "7a9"}, {"id": "beta", "tag": "7b9"}]'
+    ;;
+
+  'GET accounts/acc0/tokens')
+    r='[{"id": "01d", "name": "alpha production deploy"},
+      {"id": "0ff", "name": "alpha"}]'
+    ;;
+
+  'POST accounts/acc0/tokens')
+    r='{"id": "e3", "value": "deploy-secret"}'
+    ;;
+
+  DELETE*)
+    r='{}'
+    ;;
+
+  *)
+    echo "curl stand-in: $method $path?" >&2
+    exit 22
+    ;;
+
+esac
+echo "{\"success\": true, \"errors\": [], \"result\": $r}"
