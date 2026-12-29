@@ -44,3 +44,4 @@ jobs:
         run: |
           bash --posix tests/review.sh
           bash --posix tests/profile.sh
+          bash --posix tests/deploy-token.sh

@@ -1,0 +1,125 @@
+#!/bin/sh
+#
+# Copyright (c) 2026 Joe Abley
+#
+# Permission to use, copy, modify, and distribute this software for any
+# purpose with or without fee is hereby granted, provided that the above
+# copyright notice and this permission notice appear in all copies.
+#
+# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+# WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+# MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+# ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+# WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+# ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+# OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+#
+# Where any part of this software is not protected by copyright, the
+# author claims no rights in it, and anyone may use, copy, modify and
+# distribute it for any purpose without restriction. The disclaimer
+# above applies to it too.
+#
+# A stand-in for gh(1), for tests/deploy-token.sh. $STATE holds what
+# GitHub would: env (the environment's branch setting), rules, secrets
+# (the repository's) and attempt. It logs what changes anything.
+
+[ "$1 $2" != 'secret set' ] || {
+  echo "gh $* = $(cat)" >>"$STATE/log"
+  exit 0
+}
+[ "$1 $2" != 'secret delete' ] || {
+  echo "gh $*" >>"$STATE/log"
+  exit 0
+}
+expr=.
+method=GET
+path=
+args=$*
+shift
+while [ $# -gt 0 ]
+do
+  case $1 in
+    --jq)
+      expr=$2
+      shift
+      ;;
+
+    -X)
+      method=$2
+      shift
+      ;;
+
+    -f|-F)
+      shift
+      ;;
+
+    *)
+      path=${1%%\?*}
+      ;;
+
+  esac
+  shift
+done
+[ "$method" = GET ] || echo "gh $args" >>"$STATE/log"
+conclusion=$(cat "$STATE/conclusion")
+attempt=$(cat "$STATE/attempt")
+case "$method $path" in
+  'GET user')
+    r='{"login": "someone"}'
+    ;;
+
+  'GET '*/environments)
+    r="{\"environments\": [$(cat "$STATE/env")]}"
+    ;;
+
+  'GET '*/deployment-branch-policies)
+    r="{\"branch_policies\": [$(cat "$STATE/rules")]}"
+    ;;
+
+  'GET '*/commits/main)
+    r="{\"sha\": \"$(cat "$STATE/head")\"}"
+    ;;
+
+  'GET '*/ci.yml/runs)
+    r='{"workflow_runs": [{"id": 7, "run_attempt": 1,
+      "status": "completed", "head_sha": "abc"}]}'
+    ;;
+
+  'POST '*/runs/7/rerun)
+    echo rerun >"$STATE/attempt"
+    r='{}'
+    ;;
+
+  'GET '*/runs/7)
+    # The first look after a rerun still shows the run before it.
+    if [ "$attempt" = rerun ]
+    then
+      attempt=1
+      conclusion=success
+      echo 2 >"$STATE/attempt"
+    fi
+    r="{\"run_attempt\": $attempt, \"status\": \"completed\",
+      \"conclusion\": \"$conclusion\"}"
+    ;;
+
+  'GET '*/runs/7/jobs)
+    [ "$attempt" = 2 ] || echo 'jobs asked for too soon' >>"$STATE/log"
+    r="{\"jobs\": [{\"name\": \"test\", \"conclusion\": \"success\"},
+      {\"name\": \"deploy\", \"conclusion\": \"$(cat "$STATE/job")\"}]}"
+    ;;
+
+  'GET '*/actions/secrets)
+    r="{\"secrets\": [$(cat "$STATE/secrets")]}"
+    ;;
+
+  PUT*|'POST '*/deployment-branch-policies)
+    r='{}'
+    ;;
+
+  *)
+    echo "gh stand-in: $method $path?" >&2
+    exit 1
+    ;;
+
+esac
+printf '%s\n' "$r" | jq -r "$expr"
