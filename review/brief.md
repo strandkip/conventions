@@ -54,6 +54,10 @@ it, and a wrong claim costs that time for nothing. So:
 - Say how sure you are when you are not sure.
 - Do not report a finding twice in different words.
 - Better three real findings than ten doubtful ones.
+- Do your checking before you write, not in the review. Post only the
+  findings that you still hold at the end. Leave out what you looked at
+  and found right, and anything you considered and withdrew: a finding
+  that ends "not a finding" is not one.
 
 If you find nothing worth reporting, say so in one line. Do not
 summarise the pull request, and do not praise it.
