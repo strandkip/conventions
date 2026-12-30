@@ -57,7 +57,8 @@ it, and a wrong claim costs that time for nothing. So:
 - Do your checking before you write, not in the review. Post only the
   findings that you still hold at the end. Leave out what you looked at
   and found right, and anything you considered and withdrew: a finding
-  that ends "not a finding" is not one.
+  that ends "not a finding" is not one. One that you still hold but are
+  not sure of does belong, with how sure you are.
 
 If you find nothing worth reporting, say so in one line. Do not
 summarise the pull request, and do not praise it.
