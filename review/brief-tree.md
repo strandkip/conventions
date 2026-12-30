@@ -54,6 +54,11 @@ time for nothing. So:
 - Say how sure you are when you are not sure.
 - Do not report a finding twice in different words.
 - Better five real findings than twenty doubtful ones.
+- Do your checking before you write, not in the review. Post only the
+  findings that you still hold at the end. Leave out what you looked at
+  and found right, and anything you considered and withdrew: a finding
+  that ends "not a finding" is not one. One that you still hold but are
+  not sure of does belong, with how sure you are.
 
 If you find nothing worth reporting, say so in one line. Do not
 summarise the repository, and do not praise it.
