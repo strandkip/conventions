@@ -210,8 +210,8 @@ check "the whole changed file is sent" \
   jq -e '.messages[1].content | contains("The whole of script")' "$tmp/request"
 check "a binary file is not sent whole" \
   jq -e '.messages[1].content | contains("The whole of blob") | not' "$tmp/request"
-check "max_tokens is 8000 by default" \
-  jq -e '.max_tokens == 8000' "$tmp/request"
+check "max_tokens is 16000 by default" \
+  jq -e '.max_tokens == 16000' "$tmp/request"
 check "the answer is asked for as a stream, with the usage" \
   jq -e '.stream == true and .stream_options.include_usage == true' "$tmp/request"
 # shellcheck disable=SC2016
@@ -298,6 +298,36 @@ run
 check "an answer that is not streamed is taken too" \
   grep -q WHOLE-MARKER "$tmp/out"
 check "its tokens are counted" grep -q '99 tokens in, 9 out' "$tmp/out"
+
+answer 'WORKING-MARKER, and `=== FINDINGS ===` comes next.
+
+=== FINDINGS ===
+1. DRAFT-MARKER
+
+=== FINDINGS ===
+
+1. FOUND-MARKER'
+run
+check "the findings are posted" grep -q '^1\. FOUND-MARKER$' "$tmp/out"
+check "the working before them is not" \
+  sh -c '! grep -Eq "WORKING|DRAFT|===" "$1"' - "$tmp/out"
+check "findings set apart are not folded up" \
+  sh -c '! grep -q "<details>" "$1"' - "$tmp/out"
+
+answer 'WORKING-MARKER and no more' length
+run
+check "working with no findings line is folded up" \
+  grep -q '^<details>$' "$tmp/out"
+check "but is not lost" grep -q WORKING-MARKER "$tmp/out"
+check "and the fold is closed before the footer" \
+  awk '/^<\/details>$/ { shut = 1 } /^_An automated/ { exit !shut }' "$tmp/out"
+answer 'WORKING-MARKER
+
+=== FINDINGS ===
+' length
+run
+check "a line with nothing after it counts as none" \
+  grep -q WORKING-MARKER "$tmp/out"
 
 answer RETRY-MARKER
 http='504 503 200'

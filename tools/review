@@ -80,7 +80,7 @@ excl=
 first=
 answers=
 max=200000
-maxtokens=8000
+maxtokens=16000
 wait=60
 url=https://lumo-api.proton.me/v1
 
@@ -596,6 +596,35 @@ elif [ -n "$first" ]; then
 else
   title="Review by $model"
   what="$(git rev-parse --short "$base^{commit}")...$h"
+fi
+
+# The briefs ask for a line that parts the model's working from its
+# findings, since asking it to keep the working to itself was not enough.
+# Without the line, all of it is posted, but folded up.
+if [ -z "$first" ]; then
+  awk '
+    { line[NR] = $0 }
+    /^[*#` ]*=== FINDINGS ===[*` \r]*$/ { mark = NR }
+    END {
+      for (i = mark + 1; i <= NR; i++) {
+        if (line[i] ~ /[^ \t\r]/)
+          found = 1
+        if (found)
+          print line[i]
+      }
+      exit !(mark && found)
+    }' "$tmp/review" >"$tmp/findings"
+  if [ $? -eq 0 ]; then
+    mv "$tmp/findings" "$tmp/review"
+  else
+    {
+      echo 'The model did not set its findings apart from its working. All that it wrote is here.'
+      printf '\n<details>\n<summary>Working and findings together</summary>\n\n'
+      cat "$tmp/review"
+      printf '\n\n</details>\n'
+    } >"$tmp/findings"
+    mv "$tmp/findings" "$tmp/review"
+  fi
 fi
 
 # A check's verdict: the model's own last word, unless a row of its

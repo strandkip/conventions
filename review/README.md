@@ -87,6 +87,11 @@ and its answers out of them; `tests/review.sh` tests all three.
 
 Drafts and pull requests from forks are not reviewed.
 
+Models think aloud, and asking one not to was not enough. So the briefs
+ask for a line, `=== FINDINGS ===`, between the working and the findings,
+and `tools/review` posts only what follows it. If the line is missing,
+everything is posted, folded up, with a note that says so.
+
 ## The key
 
 The key is a Lumo API key, made in Lumo under API, Manage keys, and
@@ -103,9 +108,9 @@ reviews fail and nothing else does.
 ## What one review costs
 
 `tools/review` sends at most 200,000 bytes, about 50,000 tokens, and
-lets the model write at most 8,000 tokens. At Lumo Max's prices in
+lets the model write at most 16,000 tokens. At Lumo Max's prices in
 December 2026 ($1.50 a million tokens in, $5 out), that is at most
-about 12 cents, and a small change costs a few cents. A check of the
+about 16 cents, and a small change costs a few cents. A check of the
 answers is bounded the same way, and costs about as much as the review
 it checks.
 
