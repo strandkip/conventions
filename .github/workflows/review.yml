@@ -54,7 +54,7 @@ on:
       max-tokens:
         description: The longest review the model may write, in tokens
         type: number
-        default: 8000
+        default: 16000
       conventions-ref:
         description: The branch, tag or commit of strandkip/conventions to use
         type: string

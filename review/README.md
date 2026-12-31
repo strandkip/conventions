@@ -87,6 +87,11 @@ and its answers out of them; `tests/review.sh` tests all three.
 
 Drafts and pull requests from forks are not reviewed.
 
+Models think aloud, and asking one not to was not enough. So the briefs
+ask for a line, `=== FINDINGS ===`, between the working and the findings,
+and `tools/review` posts only what follows it. If the line is missing,
+everything is posted, folded up, with a note that says so.
+
 ## The key
 
 The key is a Lumo API key, made in Lumo under API, Manage keys, and
